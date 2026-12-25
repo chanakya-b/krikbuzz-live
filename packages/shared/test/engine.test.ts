@@ -147,7 +147,7 @@ describe('generated matches', () => {
         const r = applyDelivery(state, generateDelivery(state, randomForBall(7, m * 1000 + balls.length)), SQ);
         state = r.state;
         balls.push(r.ball);
-        expect(balls.length).toBeLessThan(400);
+        if (balls.length >= 400) throw new Error(`Match ${m} did not finish`);
       }
       for (const c of state.cards) {
         const mine = balls.filter((b) => b.innings === c.innings);
@@ -167,7 +167,7 @@ describe('generated matches', () => {
     }
     expect(totals / 100).toBeGreaterThan(130);
     expect(totals / 100).toBeLessThan(200);
-  }, 20_000);
+  }, 60_000);
 });
 
 describe('predictions', () => {

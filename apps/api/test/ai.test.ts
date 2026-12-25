@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRateLimiter } from '../src/config/rateLimiter';
 import { commentaryMatchesBall, fallbackCommentary } from '../src/modules/ai/commentary';
 import { CANNOT_ANSWER } from '../src/modules/ai/ask';
-import { numbersAreGrounded } from '../src/modules/ai/provider';
+import { loadEnv } from '../src/config/env';
+import { createProvider, numbersAreGrounded } from '../src/modules/ai/provider';
 import { api, boot, bowl, bowlN, connect, freshDatabase, M, StubAi, until, type Instance } from './helpers';
 
 const ask = async (i: Instance, question: string) => (await api(i).post(`${M}/ask`).send({ question })).body as { answer: string; source: string };
@@ -132,6 +133,46 @@ describe('with a provider', () => {
   });
 });
 
+describe('request budget', () => {
+  const req = { system: 's', user: '{}', timeoutMs: 2000 };
+  const provider = async (stub: StubAi, perMinute: string) =>
+    createProvider(loadEnv({ ...(await stub.start()), DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32), AI_REQUESTS_PER_MINUTE: perMinute }))!;
+
+  it('keeps half of each minute for people, and never exceeds the limit', async () => {
+    const stub = new StubAi();
+    const ai = await provider(stub, '6');
+    for (let k = 0; k < 3; k++) await ai.complete({ ...req, background: true });
+    expect([ai.availableInBackground, ai.available, ai.paused]).toEqual([false, true, false]);
+    await expect(ai.complete({ ...req, background: true })).rejects.toThrow(/budget/);
+    for (let k = 0; k < 3; k++) await ai.complete(req);
+    expect(ai.available).toBe(false);
+    await expect(ai.complete(req)).rejects.toThrow(/budget/);
+    expect(stub.calls).toHaveLength(6);
+    stub.stop();
+  });
+  it('uses the fallback model when the main one is busy', async () => {
+    const stub = new StubAi();
+    const ai = createProvider(loadEnv({ ...(await stub.start()), DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32), AI_MODEL: 'main', AI_FALLBACK_MODEL: 'spare' }))!;
+    stub.busy.add('main');
+    for (let k = 0; k < 4; k++) await ai.complete(req);
+    expect(stub.models.slice(0, 2)).toEqual(['main', 'spare']);
+    expect(ai.paused).toBe(false);
+    stub.stop();
+  });
+  it('after a refusal, waits only as long as the provider asks', async () => {
+    const stub = new StubAi();
+    const ai = await provider(stub, '100');
+    stub.status = 429;
+    stub.headers = { 'retry-after': '1' };
+    await expect(ai.complete(req)).rejects.toThrow('429');
+    expect(ai.paused).toBe(true);
+    stub.status = 200;
+    await until(() => ai.available, 2000);
+    await ai.complete(req);
+    stub.stop();
+  });
+});
+
 describe('question limit', () => {
   it('returns 429 after twenty questions in a minute', async () => {
     const i = await boot(freshDatabase('ai2'));
@@ -144,6 +185,20 @@ describe('question limit', () => {
 });
 
 describe('grounding checks', () => {
+  it('rejects shots and field positions, which are never recorded', () => {
+    const b = { batter: 'Ishaan Patkar', bowler: 'Tejas Murthy', batterRuns: 4, extras: 0, totalRuns: 4, inningsRuns: 5, inningsWickets: 0 } as BallDto;
+    expect(commentaryMatchesBall('Murthy is punched away through the field by Patkar for four!', b)).toBe(false);
+    expect(commentaryMatchesBall('Patkar drives through the covers for four!', b)).toBe(false);
+    for (const t of ['Four! Patkar is off the mark.', 'Four, down the leg side from Murthy.', 'Four! Murthy starts his spell badly.', 'Four, and the score moves to sixty.']) {
+      expect(commentaryMatchesBall(t, b), t).toBe(false);
+    }
+    expect(commentaryMatchesBall('Four! Patkar will enjoy that one, and Murthy will not.', b)).toBe(true);
+  });
+  it('does not mistake ordinary words for field positions', () => {
+    const b = { batter: 'A B', bowler: 'C D', batterRuns: 0, extras: 0, totalRuns: 0, isWicket: true, wicketType: 'caught', inningsRuns: 19, inningsWickets: 3 } as BallDto;
+    expect(commentaryMatchesBall('Gone! Caught, and the score slips to 19/3.', b)).toBe(true);
+    expect(commentaryMatchesBall('Gone! Caught at slip, 19/3.', b)).toBe(false);
+  });
   it('compares figures written as digits or words', () => {
     expect(numbersAreGrounded('They need 13 from two overs', '{"a":13,"b":2}')).toBe(true);
     expect(numbersAreGrounded('A fine 50', '{"a":49}')).toBe(false);

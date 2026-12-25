@@ -5,13 +5,13 @@ Results from 25 December 2026 on an Apple silicon Mac with a local PostgreSQL 17
 | Suite | Command | Result |
 |---|---|---|
 | Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
-| API, WebSocket, predictions, chat, AI | `pnpm test:api` | 57 passed, including the Redis test |
+| API, WebSocket, predictions, chat, AI | `pnpm test:api` | 62 tests: 61 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
 | Browser journeys, layout, accessibility | `pnpm test:e2e` | 21 passed (Chrome) |
 | Types | `pnpm typecheck` | Clean |
 
 The same suites also passed on GitHub Actions (Linux, Node.js 22, Chromium).
 
-The Redis test runs only when `TEST_REDIS_URL` is set; otherwise 56 pass and 1 is skipped. It ran against Redis 7.4.2.
+The Redis test passed locally against Redis 7.4.2 and runs on every GitHub Actions build.
 
 ## Delivery to 50 fans
 
@@ -31,6 +31,22 @@ Latency runs from generating the ball, before it is stored, to receipt. Server a
 
 Over 205 consecutive balls at the default setting, the average gap was 2.500 s and the longest 2.537 s. The production build was killed with `kill -9` and resumed from the next ball.
 
+## Real AI provider
+
+Checked on 25 December 2026 with a free-tier Gemini key.
+
+`pnpm --filter @krikbuzz/api ai:check` made 16 calls with no failures (median 1 s, before the current model order was chosen). Moderation judged all 5 samples correctly, including subtle abuse and a message telling it to approve itself. Ask the Match gave grounded answers, declined two questions the data cannot answer, and ignored an instruction to report a false score. The innings summary was correct.
+
+The running app was then watched at normal match speed with a question every 12 seconds. Over the last two runs (75 balls, 171 seconds):
+
+| Measure | Result |
+|---|---|
+| Commentary written by AI | 63 of 67 lines (94%); the rest used templates |
+| Questions answered by AI | 14 of 14 |
+| Typical delay between ball and commentary | 6 to 8 s, at most 13.4 s |
+
+These results depend on Google's load at the time. The newest model returned 503 in several earlier calls, which is why there is a fallback model.
+
 ## What the suites cover
 
 - **Scoring:** every extra, wickets, strike, overs, innings, chase, tie, run rates; 100 simulated matches where batting, bowling, extras and ball records must agree and rebuild to the same state.
@@ -43,5 +59,6 @@ Over 205 consecutive balls at the default setting, the average gap was 2.500 s a
 
 ## Not tested
 
-- A real AI provider. No key was available, so provider behaviour was tested against a local stand-in for the OpenAI-compatible format. The Gemini request format has not been exercised.
+- Other AI providers. The OpenAI-compatible format was tested only against a local stand-in.
+- The daily AI quota, and AI behaviour with many simultaneous fans on a free key.
 - Deployed services, real phones, and Safari or Firefox.

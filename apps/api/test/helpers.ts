@@ -87,23 +87,28 @@ export class StubAi {
   calls: { system: string; user: any }[] = [];
   handler: (system: string, user: any) => unknown = () => ({});
   status = 200;
+  /** Models that always answer 503, as an overloaded provider does. */
+  busy = new Set<string>();
+  models: string[] = [];
   delayMs = 0;
+  headers: Record<string, string> = {};
   private server!: Server;
   async start() {
     this.server = createServer(async (req, res) => {
       let body = '';
       for await (const c of req) body += c;
-      const { messages } = JSON.parse(body);
+      const { messages, model } = JSON.parse(body);
+      this.models.push(model);
       const [system, user] = [messages[0].content, JSON.parse(messages[1].content)];
       this.calls.push({ system, user });
       if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
-      res.writeHead(this.status, { 'content-type': 'application/json' });
+      res.writeHead(this.busy.has(model) ? 503 : this.status, { 'content-type': 'application/json', ...this.headers });
       const out = this.handler(system, user);
       res.end(JSON.stringify({ choices: [{ message: { content: typeof out === 'string' ? out : JSON.stringify(out) } }] }));
     });
     await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', r));
     return {
-      AI_PROVIDER: 'openai', AI_API_KEY: 'stub-key', AI_MIN_INTERVAL_MS: '50',
+      AI_PROVIDER: 'openai', AI_API_KEY: 'stub-key', AI_MIN_INTERVAL_MS: '50', AI_REQUESTS_PER_MINUTE: '1000',
       AI_BASE_URL: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`,
     };
   }

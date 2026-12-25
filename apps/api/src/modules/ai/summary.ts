@@ -39,10 +39,10 @@ export class SummaryService {
     const fallback = fallbackSummary(match, card);
     let out: { overview: string; highlights: string[] } = fallback;
     let status: 'generated' | 'fallback' = 'fallback';
-    if (this.ctx.ai?.available && this.ctx.hub.viewers() > 0) {
+    if (this.ctx.ai?.availableInBackground && this.ctx.hub.viewers() > 0) {
       const facts = JSON.stringify({ ...fallback, card, teams: match.teams, result: match.state.result });
       try {
-        const p = extractJson(await this.ctx.ai.complete({ system: SYSTEM, user: facts, timeoutMs: 15_000 })) as typeof out;
+        const p = extractJson(await this.ctx.ai.complete({ system: SYSTEM, user: facts, timeoutMs: 15_000, background: true })) as typeof out;
         const valid = typeof p.overview === 'string' && Array.isArray(p.highlights) && p.highlights.length === 3
           && p.highlights.every((h) => typeof h === 'string') && numbersAreGrounded([p.overview, ...p.highlights].join(' '), facts);
         if (valid) [out, status] = [p, 'generated'];

@@ -56,7 +56,9 @@ Submitting takes a shared lock on the same match row, so a prediction is either 
 | Ask the Match | The model receives a fact sheet, not database access. Answers with figures missing from the sheet are discarded | Recognised questions are answered directly from the same facts |
 | Innings summary | Overview and three highlights, with the same figure check | Built from the scorecard |
 
-The figure check catches invented numbers, not every possible false statement. Three failures in a row, or one rate-limit response, pause calls for a minute. Commentary calls stop when nobody is connected and when the daily limit is reached.
+The figure check catches invented numbers, not every possible false statement. Commentary that mentions a shot, field position or milestone is also replaced, because none of those are recorded.
+
+**Staying inside a free tier.** Gemini allows 15 requests a minute per model. The server keeps its own count, 14 a minute by default: background work may use at most half, so commentary cannot crowd out moderation and questions, or be starved by them. One commentary call covers about four balls and lines arrive roughly 6 seconds after the ball. A busy or rate-limited model is retried once on a second model. After a refusal, calls pause for as long as the provider asks. Commentary calls stop when nobody is connected, and after 400 a day (`AI_DAILY_LIMIT`), which is a little over an hour of watched play.
 
 ## Web app
 

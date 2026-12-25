@@ -8,11 +8,11 @@ Updated 25 December 2026. **Tested** means automated tests were run and passed. 
 | M2 Always-live match, persistence, sequence, scoring | Verified |
 | M3 WebSocket delivery, replay, gap recovery | Verified |
 | M4 Predictions, locking, settlement, leaderboard | Verified |
-| M5 Chat, rate limit, moderation with 422 | Verified (rule-based moderation) |
-| M6 Commentary, Ask the Match | Verified with fallbacks. Tested with a stand-in provider, not a real one |
+| M5 Chat, rate limit, moderation with 422 | Verified with Gemini and with rules only |
+| M6 Commentary, Ask the Match | Verified with Gemini and with fallbacks |
 | M7 Responsive, accessible interface, both themes | Verified in Chrome |
 | G1 Redis fan-out | Tested |
-| G2 Innings summary with three highlights | Verified with fallbacks. AI version implemented, not tested |
+| G2 Innings summary with three highlights | Verified with Gemini and with fallbacks |
 | Production builds (API and web) | Verified locally |
 | CI workflow | Verified: all steps passed on GitHub, including Redis and Chromium browser tests |
 | GitHub publication | Published |

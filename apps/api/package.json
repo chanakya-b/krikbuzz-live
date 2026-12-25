@@ -7,7 +7,8 @@
     "seed": "tsx --env-file-if-exists=../../.env src/database/seed.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "loadtest": "tsx test/load/ws-load.ts"
+    "loadtest": "tsx test/load/ws-load.ts",
+    "ai:check": "tsx --env-file-if-exists=../../.env test/live/ai-check.ts"
   },
   "dependencies": {
     "@krikbuzz/shared": "workspace:*",

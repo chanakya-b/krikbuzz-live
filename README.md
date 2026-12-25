@@ -50,9 +50,10 @@ To use your own PostgreSQL, set `DATABASE_URL` in `.env` and skip `pnpm db:start
 |---|---|
 | `AI_PROVIDER` | `gemini`, or `openai` for any OpenAI-compatible API |
 | `AI_API_KEY` | Your key. Never commit it |
-| `AI_MODEL` | Optional model name |
+| `AI_MODEL`, `AI_FALLBACK_MODEL` | Optional. Gemini defaults to `gemini-3.1-flash-lite`, then `gemini-flash-lite-latest` |
 | `AI_BASE_URL` | For OpenAI-compatible providers |
-| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget |
+| `AI_REQUESTS_PER_MINUTE` | Total budget, default 14. Gemini's free tier allows 15 |
+| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget, default every 10 s and 400 calls a day |
 
 Commentary marked **AI** came from the model; **Auto** came from templates. See [Architecture](docs/ARCHITECTURE.md#ai) for how output is checked.
 
@@ -62,6 +63,7 @@ Commentary marked **AI** came from the model; **Auto** came from templates. See 
 pnpm typecheck
 pnpm test           # scoring engine and API (needs pnpm db:start)
 pnpm test:e2e       # browser journeys, seven widths, both themes, accessibility
+pnpm --filter @krikbuzz/api ai:check   # real calls to the configured AI provider
 pnpm loadtest       # 50 WebSocket clients for 40 seconds
 ```
 

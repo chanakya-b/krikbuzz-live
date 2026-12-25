@@ -50,6 +50,11 @@ const facts = (b: BallDto) => ({
   scoreAfter: `${b.inningsRuns}/${b.inningsWickets}`, over: b.overNumber, ball: b.ballNumber,
 });
 
+/** Shots, deliveries and field positions are not recorded, so any mention of them is made up. */
+const INVENTED_DETAIL = /\b(covers?|mid-?\s?(wicket|on|off)|long-?\s?(on|off)|third man|(fine|square) leg|gully|slips?(?! to)|drives?|drove|driven|pull(s|ed)|sweeps?|swept|hook(s|ed)|flick(s|ed)?|punch(es|ed)?|glances?|yorker|bouncer|googly|full toss|spin(s|ning)?|through the (gap|field)|(into|over) the (crowd|stands)|edge[sd]?|crowd|(leg|off) (side|stump)|off the mark|spell|(fifty|half-century|century|milestone|partnership))\b/i;
+/** Larger numbers must be digits, which the grounding check can compare. */
+const SPELLED_NUMBER = /\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/i;
+
 /** Rejects lines that contradict the ball they describe. */
 export function commentaryMatchesBall(text: unknown, b: BallDto): text is string {
   if (typeof text !== 'string') return false;
@@ -57,6 +62,7 @@ export function commentaryMatchesBall(text: unknown, b: BallDto): text is string
   if (t.length < 5 || t.length > 180 || /[\n<>]/.test(t)) return false;
   if (!numbersAreGrounded(t, JSON.stringify(facts(b)))) return false;
   const says = (r: RegExp) => r.test(t);
+  if (says(INVENTED_DETAIL) || says(SPELLED_NUMBER)) return false;
   if (!b.isWicket && says(/\b(out!|wicket falls|is out|bowled him|departs|dismissed|run out|lbw)\b/i)) return false;
   if (b.isWicket && !says(/\b(out|wicket|gone|depart\w*|dismiss\w*|fall\w*|bowled|caught|lbw|stumped|strikes?|goes|walk\w*)\b/i)) return false;
   if (b.batterRuns !== 6 && says(/\b(six|sixer|maximum)\b/i)) return false;
@@ -66,8 +72,11 @@ export function commentaryMatchesBall(text: unknown, b: BallDto): text is string
 }
 
 const SYSTEM = `You are a live cricket commentator. For each ball in the JSON array write one lively, natural line of at most 18 words.
-Use only the facts given. Do not invent shot types, field positions, crowd reactions, statistics or milestones. Do not mention numbers that are not in the facts.
-Vary the wording between balls.
+Use only the facts given. The data does not say how the ball was bowled, which shot was played or where it went, so never mention a shot type (drive, pull, punch), delivery type, gap, field position, edge or crowd, and do not claim a batter was beaten or troubled. You also cannot know whether a batter is off the mark, how long a bowler has been on, or anything about earlier balls that are not listed.
+Write scores in digits, like 64/3. Do not invent statistics or milestones. Do not mention numbers that are not in the facts.
+Sound like television commentary, not a report: short, energetic, active. Usually use surnames only.
+Match the energy to the event: excitement for a four, six or wicket; dry or tense for a dot ball.
+Mention the score only now and then, and do not name both players in every line. Vary the wording and sentence openings between balls.
 Reply with JSON only: {"lines":[{"seq":<seq>,"text":"<line>"}]}`;
 const MAX_BATCH = 12;
 const MAX_WAIT_MS = 20_000;
@@ -103,7 +112,7 @@ export class CommentaryQueue {
   private canUseAi() {
     const today = new Date().toISOString().slice(0, 10);
     if (today !== this.day) [this.day, this.callsToday] = [today, 0];
-    return !!this.ctx.ai?.available && this.callsToday < this.ctx.env.AI_DAILY_LIMIT && this.ctx.hub.viewers() > 0;
+    return !!this.ctx.ai && !this.ctx.ai.paused && this.callsToday < this.ctx.env.AI_DAILY_LIMIT && this.ctx.hub.viewers() > 0;
   }
 
   private kick(delay: number) {
@@ -134,13 +143,14 @@ export class CommentaryQueue {
       await this.save(stale.map(({ ball }) => ({ ball, text: fallbackCommentary(ball), source: 'fallback' as const })));
     }
     if (!this.pending.length || Date.now() - this.lastCall < this.ctx.env.AI_MIN_INTERVAL_MS) return;
+    if (!this.ctx.ai!.availableInBackground) return; // lines wait for budget, up to MAX_WAIT_MS
 
     const batch = this.pending.splice(0, MAX_BATCH).map((p) => p.ball);
     this.lastCall = Date.now();
     this.callsToday++;
     const lines = new Map<number, unknown>();
     try {
-      const raw = await this.ctx.ai!.complete({ system: SYSTEM, user: JSON.stringify(batch.map(facts)), timeoutMs: 10_000 });
+      const raw = await this.ctx.ai!.complete({ system: SYSTEM, user: JSON.stringify(batch.map(facts)), timeoutMs: 10_000, background: true });
       const parsed = extractJson(raw) as { lines?: { seq: number; text: unknown }[] };
       for (const l of parsed.lines ?? []) lines.set(l.seq, l.text);
     } catch (err) {
@@ -148,9 +158,9 @@ export class CommentaryQueue {
     }
     await this.save(batch.map((ball) => {
       const text = lines.get(ball.seq);
-      return commentaryMatchesBall(text, ball)
-        ? { ball, text: text.trim(), source: 'ai' as const }
-        : { ball, text: fallbackCommentary(ball), source: 'fallback' as const };
+      if (commentaryMatchesBall(text, ball)) return { ball, text: text.trim(), source: 'ai' as const };
+      if (text !== undefined) this.ctx.logger.info({ seq: ball.seq, text }, 'Replaced an AI line that did not match its ball');
+      return { ball, text: fallbackCommentary(ball), source: 'fallback' as const };
     }));
   }
 
