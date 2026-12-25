@@ -14,7 +14,7 @@ Updated 25 December 2026. **Tested** means automated tests were run and passed. 
 | G1 Redis fan-out | Tested |
 | G2 Innings summary with three highlights | Verified with fallbacks. AI version implemented, not tested |
 | Production builds (API and web) | Verified locally |
-| CI workflow | Implemented, not yet run |
+| CI workflow | Verified: all steps passed on GitHub, including Redis and Chromium browser tests |
 | GitHub publication | Published |
 | Deployment to Vercel, Render and Neon | Not started: needs the owner's accounts |
 | Push notifications, PWA, voice | Not started (optional) |

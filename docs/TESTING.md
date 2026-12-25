@@ -9,6 +9,8 @@ Results from 25 December 2026 on an Apple silicon Mac with a local PostgreSQL 17
 | Browser journeys, layout, accessibility | `pnpm test:e2e` | 21 passed (Chrome) |
 | Types | `pnpm typecheck` | Clean |
 
+The same suites also passed on GitHub Actions (Linux, Node.js 22, Chromium).
+
 The Redis test runs only when `TEST_REDIS_URL` is set; otherwise 56 pass and 1 is skipped. It ran against Redis 7.4.2.
 
 ## Delivery to 50 fans
