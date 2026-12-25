@@ -1,0 +1,90 @@
+import { DEMO_SQUADS, rebuildState, type MatchState } from '@krikbuzz/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { api, boot, bowl, bowlN, contiguous, freshDatabase, M, range, until, type Instance } from './helpers';
+
+let url: string;
+let i: Instance;
+beforeAll(async () => { url = freshDatabase('scoring'); i = await boot(url, { RETAIN_CYCLES: '2' }); });
+afterAll(() => i?.stop());
+const match = async () => (await api(i).get(M)).body.match;
+const balls = async (q = '') => (await api(i).get(`${M}/balls${q}`)).body.balls;
+
+describe('matches and ball history', () => {
+  it('lists the demo match', async () => {
+    const r = await api(i).get('/api/matches');
+    expect(r.body.matches[0]).toMatchObject({ id: 'demo', status: 'live', score: { runs: 0, wickets: 0, overs: '0.0', runRate: 0 } });
+  });
+  it('persists every delivery with correct totals', async () => {
+    await bowl(i, '4', 'wide', 'no_ball', '1', 'wicket', 'dot', '6', '2');
+    const all = await balls();
+    expect(all.map((b: any) => b.seq)).toEqual(range(1, 8));
+    expect(all.at(-1)).toMatchObject({ inningsRuns: 15, inningsWickets: 1, inningsLegalBalls: 6, overNumber: 1, ballNumber: 6 });
+    expect((await match()).score).toMatchObject({ runs: 15, wickets: 1, overs: '1.0', runRate: 15 });
+  });
+  it('returns only balls after `since`, in order', async () => {
+    expect((await balls('?since=5')).map((b: any) => b.seq)).toEqual([6, 7, 8]);
+    expect(await balls('?since=8')).toEqual([]);
+    for (const q of ['?since=abc', '?since=-1', '?since=1.5', '?since=1&since=2']) {
+      expect((await api(i).get(`${M}/balls${q}`)).status).toBe(400);
+    }
+    expect((await api(i).get('/api/matches/none/balls')).status).toBe(404);
+  });
+  it('allocates unique, gapless sequences under concurrent writers', async () => {
+    const other = await boot(url);
+    const before = (await match()).lastSeq;
+    await Promise.all(range(1, 20).map((k) => (k % 2 ? i : other).ctx.balls.bowl('demo')));
+    const seqs = (await balls(`?since=${before}`)).map((b: any) => b.seq);
+    expect(seqs).toEqual(range(before + 1, before + 20));
+    await other.stop();
+  });
+  it('plays through innings and matches, keeping stored state equal to a rebuild', async () => {
+    const start = (await match()).cycle;
+    const seen = new Set<string>();
+    while ((await match()).cycle < start + 2) {
+      for (const e of await bowlN(i, 40)) seen.add(`${e.ball.innings}`);
+      const m = await i.ctx.prisma.match.findUniqueOrThrow({ where: { id: 'demo' } });
+      const mine = (await balls(`?since=${m.cycleStartSeq - 1}`));
+      expect(rebuildState(m.cycle, mine, DEMO_SQUADS)).toEqual(m.state as unknown as MatchState);
+    }
+    expect([...seen].sort()).toEqual(['1', '2']);
+    const innings = await i.ctx.prisma.inningsState.findMany({ where: { cycle: start + 1 }, orderBy: { innings: 'asc' } });
+    expect(innings.map((x) => x.completed)).toEqual([true, true]);
+    expect(innings[1]!.target).toBe(innings[0]!.runs + 1);
+  }, 60_000);
+  it('prunes old play-throughs without disturbing the sequence', async () => {
+    const m = await match();
+    await until(async () => (await i.ctx.prisma.ball.count({ where: { cycle: { lt: m.cycle - 1 } } })) === 0);
+    const seqs = (await balls('?since=0')).map((b: any) => b.seq);
+    expect(contiguous(seqs)).toBe(true);
+    expect(seqs.at(-1)).toBe(m.lastSeq);
+  });
+});
+
+describe('simulator', () => {
+  it('starts on its own, resumes after a restart, and never runs twice', async () => {
+    const before = await match();
+    let a = await boot(url, {}, { simulate: true });
+    const b = await boot(url, {}, { simulate: true });
+    await until(async () => (await match()).lastSeq >= before.lastSeq + 10);
+    expect([a.ctx.simulator.isOwner, b.ctx.simulator.isOwner].filter(Boolean)).toHaveLength(1);
+    await a.stop();
+    await b.stop();
+    const paused = await match();
+    a = await boot(url, {}, { simulate: true });
+    await until(async () => (await match()).lastSeq >= paused.lastSeq + 3);
+    await a.stop();
+    const all = await i.ctx.prisma.ball.findMany({ where: { seq: { gt: before.lastSeq } }, orderBy: { seq: 'asc' } });
+    expect(contiguous(all.map((x) => x.seq))).toBe(true);
+    const run = all.filter((x) => x.seq <= paused.lastSeq);
+    const gaps = run.slice(1).map((x, k) => +x.timestamp - +run[k]!.timestamp);
+    // Two simulators at 100 ms would halve the average gap.
+    expect(gaps.reduce((s, g) => s + g, 0) / gaps.length).toBeGreaterThan(80);
+  });
+  it('takes over from a crashed process once its lease expires', async () => {
+    await i.ctx.prisma.match.update({ where: { id: 'demo' }, data: { simulatorOwner: 'crashed', simulatorLease: new Date(Date.now() + 700) } });
+    const { lastSeq } = await match();
+    expect(await i.ctx.balls.bowl('demo', { owner: 'new' })).toBe('not_owner');
+    await until(async () => typeof (await i.ctx.balls.bowl('demo', { owner: 'new' })) !== 'string');
+    expect((await match()).lastSeq).toBe(lastSeq + 1);
+  });
+});

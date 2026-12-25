@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  fan
+  admin
+}
+
+enum MatchStatus {
+  scheduled
+  live
+  completed
+}
+
+enum SimulatorStatus {
+  running
+  stopped
+}
+
+enum PredictionStatus {
+  pending
+  settled
+  void
+}
+
+enum CommentaryStatus {
+  generated // written by the configured LLM
+  fallback // written by the deterministic template engine
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  role         Role          @default(fan)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+}
+
+model Match {
+  id              String          @id
+  title           String
+  teamA           String
+  teamB           String
+  teamAShort      String
+  teamBShort      String
+  status          MatchStatus     @default(scheduled)
+  format          String          @default("T20")
+  venue           String
+  currentInnings  Int             @default(1)
+  /// Play-through number. The demo match loops, so (innings, over) alone is not unique.
+  cycle           Int             @default(1)
+  /// Sequence number of the first ball of the current cycle.
+  cycleStartSeq   Int             @default(1)
+  /// Row-locked sequence counter: the last persisted ball sequence.
+  lastSeq         Int             @default(0)
+  lastBallAt      DateTime?
+  /// Authoritative engine state; always reproducible by folding the cycle's balls.
+  state           Json
+  seed            Int
+  simulator       SimulatorStatus @default(stopped)
+  /// Lease that guarantees a single active simulator across processes.
+  simulatorOwner  String?
+  simulatorLease  DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  balls           Ball[]
+  innings         InningsState[]
+  overResults     OverResult[]
+  predictions     Prediction[]
+  chatMessages    ChatMessage[]
+  summaries       InningsSummary[]
+}
+
+model Ball {
+  id                String      @id @default(cuid())
+  matchId           String
+  seq               Int
+  cycle             Int
+  innings           Int
+  /// 1-based over number: 5 is the fifth over.
+  overNumber        Int
+  /// 1-based legal ball being attempted. Wides and no-balls repeat the number.
+  ballNumber        Int
+  batter            String
+  nonStriker        String
+  bowler            String
+  batterRuns        Int
+  extras            Int
+  totalRuns         Int
+  extraType         String?
+  isLegal           Boolean
+  isWicket          Boolean
+  wicketType        String?
+  dismissedBatter   String?
+  /// Innings totals immediately after this delivery.
+  inningsRuns       Int
+  inningsWickets    Int
+  inningsLegalBalls Int
+  timestamp         DateTime    @default(now())
+  match             Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  commentary        Commentary?
+
+  @@unique([matchId, seq])
+  @@index([matchId, cycle])
+}
+
+model Commentary {
+  id        String           @id @default(cuid())
+  matchId   String
+  ballSeq   Int
+  text      String
+  status    CommentaryStatus
+  createdAt DateTime         @default(now())
+  ball      Ball             @relation(fields: [matchId, ballSeq], references: [matchId, seq], onDelete: Cascade)
+
+  @@unique([matchId, ballSeq])
+}
+
+model InningsState {
+  id          String   @id @default(cuid())
+  matchId     String
+  cycle       Int
+  innings     Int
+  battingTeam String
+  runs        Int
+  wickets     Int
+  legalBalls  Int
+  target      Int?
+  completed   Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+  match       Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, cycle, innings])
+}
+
+model OverResult {
+  id         String   @id @default(cuid())
+  matchId    String
+  cycle      Int
+  innings    Int
+  overNumber Int
+  runs       Int
+  bucket     String
+  createdAt  DateTime @default(now())
+  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, cycle, innings, overNumber])
+}
+
+model Prediction {
+  id            String           @id @default(cuid())
+  userId        String
+  matchId       String
+  cycle         Int
+  innings       Int
+  overNumber    Int
+  bucket        String
+  status        PredictionStatus @default(pending)
+  pointsAwarded Int?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match         Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, cycle, innings, overNumber])
+  @@index([matchId, cycle, innings, overNumber, status])
+}
+
+model ChatMessage {
+  id               String   @id @default(cuid())
+  userId           String
+  matchId          String
+  text             String
+  /// Which check approved it: "ai" or "rules". Rejected messages are never stored.
+  moderationStatus String
+  createdAt        DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match            Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+}
+
+model InningsSummary {
+  id         String           @id @default(cuid())
+  matchId    String
+  cycle      Int
+  innings    Int
+  overview   String
+  highlights Json
+  status     CommentaryStatus
+  createdAt  DateTime         @default(now())
+  match      Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, cycle, innings])
+}

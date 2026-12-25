@@ -1,0 +1,39 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time cricket match centre with AI commentary, predictions and fan chat",
+  "engines": { "node": ">=20.9" },
+  "packageManager": "pnpm@10.34.10",
+  "scripts": {
+    "setup": "node scripts/setup-env.mjs && pnpm db:generate",
+    "db:start": "node scripts/dev-db.mjs",
+    "db:generate": "prisma generate",
+    "db:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy",
+    "db:seed": "pnpm --filter @krikbuzz/api seed",
+    "dev": "pnpm --parallel --filter @krikbuzz/api --filter @krikbuzz/web dev",
+    "dev:api": "pnpm --filter @krikbuzz/api dev",
+    "dev:web": "pnpm --filter @krikbuzz/web dev",
+    "build": "pnpm db:generate && pnpm --filter @krikbuzz/api build && pnpm --filter @krikbuzz/web build",
+    "build:api": "pnpm db:generate && pnpm --filter @krikbuzz/api build",
+    "start:api": "pnpm --filter @krikbuzz/api start",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "pnpm test:unit && pnpm test:api",
+    "test:unit": "pnpm --filter @krikbuzz/shared test",
+    "test:api": "pnpm --filter @krikbuzz/api test",
+    "test:e2e": "pnpm --filter @krikbuzz/web test:e2e",
+    "loadtest": "pnpm --filter @krikbuzz/api loadtest"
+  },
+  "prisma": { "schema": "prisma/schema.prisma" },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "prisma": "6.19.3"
+  },
+  "devDependencies": {
+    "embedded-postgres": "17.12.0-beta.19",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@prisma/client", "@prisma/engines", "prisma", "esbuild", "sharp", "@embedded-postgres/darwin-arm64", "@embedded-postgres/darwin-x64", "@embedded-postgres/linux-x64", "@embedded-postgres/linux-arm64", "@embedded-postgres/windows-x64"]
+  }
+}

@@ -1,0 +1,155 @@
+import type { BallDto } from '@krikbuzz/shared';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { MemoryRateLimiter } from '../src/config/rateLimiter';
+import { commentaryMatchesBall, fallbackCommentary } from '../src/modules/ai/commentary';
+import { CANNOT_ANSWER } from '../src/modules/ai/ask';
+import { numbersAreGrounded } from '../src/modules/ai/provider';
+import { api, boot, bowl, bowlN, connect, freshDatabase, M, StubAi, until, type Instance } from './helpers';
+
+const ask = async (i: Instance, question: string) => (await api(i).post(`${M}/ask`).send({ question })).body as { answer: string; source: string };
+
+describe('without a provider', () => {
+  let i: Instance;
+  beforeAll(async () => { i = await boot(freshDatabase('ai0'));
+    i.ctx.limiters.ask = new MemoryRateLimiter(1000, 60_000); // this suite asks more than a fan may
+  });
+  afterAll(() => i?.stop());
+
+  it('answers sensibly before a ball is bowled', async () => {
+    expect((await ask(i, 'Who is the top scorer?')).answer).toMatch(/Nobody has scored/);
+    expect((await ask(i, 'What is the run rate?')).answer).toContain('0.00');
+    expect((await ask(i, 'What happened in the previous over?')).answer).toMatch(/not finished/);
+  });
+  it('gives every ball one accurate line, stored and broadcast after the ball', async () => {
+    const c = await connect(i.port);
+    // Openers Deshmukh and Kulkarni: 4, 1, then Kulkarni 6, wide, wicket, dot, dot.
+    await bowl(i, '4', '1', '6', 'wide', 'wicket', 'dot', 'dot');
+    await until(() => c.of('commentary').length === 7);
+    for (const e of c.of('commentary')) {
+      expect(c.events.findIndex((x) => x.type === 'ball' && x.seq === e.ballSeq)).toBeLessThan(c.events.indexOf(e));
+      expect(e.commentary.source).toBe('fallback');
+    }
+    const { balls } = (await api(i).get(`${M}/balls`)).body as { balls: BallDto[] };
+    expect(balls.every((b) => b.commentary && commentaryMatchesBall(b.commentary.text, b)), JSON.stringify(balls.map((b) => b.commentary))).toBe(true);
+    c.close();
+  });
+  it('answers supported questions with the right figures', async () => {
+    // 12/1 after 1.0: Deshmukh 5 (2), Kulkarni 6 (2), out.
+    const cases: [string, RegExp][] = [
+      ['Who is the top scorer?', /Rohan Kulkarni.*6 runs off 2/],
+      ['How many runs has the team scored?', /12\/1 after 1\.0/],
+      ['How many wickets have fallen?', /lost 1 wicket/],
+      ['What is the current run rate?', /12\.00/],
+      ['Who is currently batting?', /Vihaan Sethi|Aarav Deshmukh/],
+      ['Who is bowling?', /is bowling/],
+      ['How many runs are required to win?', /first innings/],
+      ['What happened in the previous over?', /Over 1.*12 runs with 1 wicket/],
+      ['How many boundaries have been scored?', /2 boundaries: 1 four and 1 six/],
+      ['How many sixes?', /1 six/],
+      ['How many extras?', /1 extra/],
+      ['How many runs has Deshmukh scored?', /5 runs off 2 balls/],
+      ['Who has the most wickets?', /has the most wickets/],
+      ['How many balls are left?', /114 balls/],
+      ['Who won?', /still in progress/],
+      ['How many runs have Bengaluru Blazers scored?', /not batted yet/],
+    ];
+    for (const [q, r] of cases) expect((await ask(i, q)).answer, q).toMatch(r);
+  });
+  it('says so when the data cannot answer', async () => {
+    for (const q of ['Who will win the match?', 'What is the weather?', 'What is his career average?', 'Who won the toss?', 'How old is the bowler?', 'Tell me a joke']) {
+      expect((await ask(i, q)).answer, q).toBe(CANNOT_ANSWER);
+    }
+    expect((await api(i).post(`${M}/ask`).send({ question: '' })).status).toBe(400);
+  });
+  it('describes the chase, the result and stores innings summaries', async () => {
+    await bowlN(i, 9, 'wicket');
+    expect((await ask(i, 'How many runs are required to win?')).answer).toMatch(/need 13 runs from 120 balls/);
+    expect((await ask(i, 'What is the required run rate?')).answer).toContain('0.65');
+    await bowl(i, '6', '6', '1');
+    expect((await ask(i, 'Who won?')).answer).toBe('Bengaluru Blazers won by 10 wickets.');
+    await until(async () => (await api(i).get(`${M}/summaries`)).body.summaries.length === 2);
+    const { summaries } = (await api(i).get(`${M}/summaries`)).body;
+    expect(summaries[0]).toMatchObject({ innings: 2, source: 'fallback' });
+    expect(summaries.every((s: any) => s.highlights.length === 3)).toBe(true);
+  });
+});
+
+describe('with a provider', () => {
+  let i: Instance;
+  const stub = new StubAi();
+  const good = (_s: string, u: any) => ({ lines: u.map((b: any) => ({ seq: b.seq, text: `${b.batter} faces ${b.bowler}, ball ${b.ball}.` })) });
+  beforeAll(async () => { i = await boot(freshDatabase('ai1'), await stub.start()); });
+  beforeEach(() => { stub.status = 200; stub.delayMs = 0; stub.handler = good; });
+  afterAll(async () => { await i?.stop(); stub.stop(); });
+
+  it('skips the model when nobody is watching', async () => {
+    await bowl(i, 'dot');
+    await until(async () => (await i.ctx.prisma.commentary.count()) === 1);
+    expect(stub.calls).toHaveLength(0);
+  });
+  it('labels model lines as AI, and a slow model never delays balls', async () => {
+    const c = await connect(i.port);
+    stub.delayMs = 1000;
+    const t = Date.now();
+    await bowlN(i, 5, '1');
+    await until(() => c.balls.length === 5);
+    expect(Date.now() - t).toBeLessThan(900);
+    expect(c.of('commentary')).toHaveLength(0);
+    await until(() => c.of('commentary').length === 5);
+    expect(c.of('commentary').every((e) => e.commentary.source === 'ai')).toBe(true);
+    c.close();
+  });
+  it('replaces lines that contradict the ball', async () => {
+    const c = await connect(i.port);
+    stub.handler = (_s, u) => ({ lines: u.map((b: any) => ({ seq: b.seq, text: 'SIX! That brings up a century on 100!' })) });
+    await bowl(i, 'dot');
+    await until(() => c.of('commentary').length === 1);
+    expect(c.of('commentary')[0]!.commentary.source).toBe('fallback');
+    c.close();
+  });
+  it('uses a grounded model answer and discards one with invented figures', async () => {
+    stub.handler = () => ({ answerable: true, answer: 'Mumbai Monsoons are batting.' });
+    expect(await ask(i, 'Who is batting?')).toEqual({ answer: 'Mumbai Monsoons are batting.', source: 'ai' });
+    stub.handler = () => ({ answerable: true, answer: 'They have scored 987 runs.' });
+    const r = await ask(i, 'How many runs has the team scored?');
+    expect(r.source).toBe('fallback');
+    expect(r.answer).not.toContain('987');
+    stub.handler = () => ({ answerable: false });
+    expect((await ask(i, 'What is the capital of France?')).answer).toBe(CANNOT_ANSWER);
+  });
+  it('keeps the match and answers going when the provider fails, then pauses calls', async () => {
+    const c = await connect(i.port);
+    stub.status = 429;
+    await bowl(i, '4');
+    await until(() => c.of('commentary').length === 1);
+    expect(c.of('commentary')[0]!.commentary.source).toBe('fallback');
+    const calls = stub.calls.length;
+    await bowlN(i, 3);
+    await until(() => c.of('commentary').length === 4);
+    expect((await ask(i, 'What is the score?')).answer).toMatch(/Mumbai Monsoons/);
+    expect(stub.calls.length).toBe(calls);
+    c.close();
+  });
+});
+
+describe('question limit', () => {
+  it('returns 429 after twenty questions in a minute', async () => {
+    const i = await boot(freshDatabase('ai2'));
+    const codes = [];
+    for (let k = 0; k < 21; k++) codes.push((await api(i).post(`${M}/ask`).send({ question: 'score?' })).status);
+    expect(codes.filter((c) => c === 200)).toHaveLength(20);
+    expect(codes[20]).toBe(429);
+    await i.stop();
+  });
+});
+
+describe('grounding checks', () => {
+  it('compares figures written as digits or words', () => {
+    expect(numbersAreGrounded('They need 13 from two overs', '{"a":13,"b":2}')).toBe(true);
+    expect(numbersAreGrounded('A fine 50', '{"a":49}')).toBe(false);
+  });
+  it('varies template lines between consecutive balls', () => {
+    const b = { batter: 'A B', bowler: 'C D', batterRuns: 0, extras: 0, totalRuns: 0, inningsRuns: 5, inningsWickets: 0 } as BallDto;
+    expect(new Set([1, 2, 3, 4, 5].map((seq) => fallbackCommentary({ ...b, seq }))).size).toBe(5);
+  });
+});
