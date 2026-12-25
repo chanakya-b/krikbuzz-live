@@ -55,7 +55,7 @@ Checked on 25 December 2026 from India against the deployed services.
 - Commentary: 15 of 17 lines written by AI.
 - Chrome at 390 and 1440 px: score live within 3.3 s, balls arriving without a refresh, every match section loading, no console errors, no sideways scrolling.
 - Protected endpoints returned 401 without a login.
-- On an Android phone, the owner signed up, logged in and had two predictions scored correctly. That test also showed the chat box hidden behind the bottom bar on phones, which is now fixed and covered by tests at five screen sizes.
+- On an Android phone, the owner signed up, logged in and had two predictions scored correctly. That test also showed the chat box hidden behind the bottom bar on phones, which is now fixed, covered by tests at five screen sizes, and confirmed working on the same phone.
 
 ## What the suites cover
 
