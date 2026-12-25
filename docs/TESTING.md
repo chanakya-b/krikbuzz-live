@@ -47,6 +47,15 @@ The running app was then watched at normal match speed with a question every 12 
 
 These results depend on Google's load at the time. The newest model returned 503 in several earlier calls, which is why there is a fallback model.
 
+## Live deployment
+
+Checked on 25 December 2026 from India against the deployed services.
+
+- WebSocket: replayed from a given sequence, then live; 26 consecutive balls with none missing or repeated. Delivery took 88 to 357 ms, including the internet.
+- Commentary: 15 of 17 lines written by AI.
+- Chrome at 390 and 1440 px: score live within 3.3 s, balls arriving without a refresh, every match section loading, no console errors, no sideways scrolling.
+- Protected endpoints returned 401 without a login.
+
 ## What the suites cover
 
 - **Scoring:** every extra, wickets, strike, overs, innings, chase, tie, run rates; 100 simulated matches where batting, bowling, extras and ball records must agree and rebuild to the same state.
@@ -61,4 +70,5 @@ These results depend on Google's load at the time. The newest model returned 503
 
 - Other AI providers. The OpenAI-compatible format was tested only against a local stand-in.
 - The daily AI quota, and AI behaviour with many simultaneous fans on a free key.
-- Deployed services, real phones, and Safari or Firefox.
+- Signup, predictions, chat and admin controls on the deployed site (they pass in the local browser suite).
+- Real phones, and Safari or Firefox.

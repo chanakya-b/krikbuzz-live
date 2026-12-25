@@ -2,6 +2,10 @@
 
 A mobile-first cricket match centre: live scores over WebSocket, ball-by-ball commentary, over predictions with a leaderboard, moderated fan chat, and questions answered from match data.
 
+**Live demo: https://krikbuzz-live-nu-rust.vercel.app**
+
+The API runs on a free server that sleeps when idle. If the page says the server is waking up, give it about a minute.
+
 A demo match is always being played. Start the app and it is live, with no setup and no cricket data provider. Teams and players are fictional.
 
 | Desktop, dark | Tablet, light |

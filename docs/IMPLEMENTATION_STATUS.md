@@ -16,5 +16,5 @@ Updated 25 December 2026. **Tested** means automated tests were run and passed. 
 | Production builds (API and web) | Verified locally |
 | CI workflow | Verified: all steps passed on GitHub, including Redis and Chromium browser tests |
 | GitHub publication | Published |
-| Deployment to Vercel, Render and Neon | Not started: needs the owner's accounts |
+| Deployment to Vercel, Render and Neon | Verified: live score, replay, AI commentary and Ask the Match. Login, predictions and chat not yet exercised on the live site |
 | Push notifications, PWA, voice | Not started (optional) |

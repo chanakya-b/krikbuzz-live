@@ -1,6 +1,15 @@
 # Deployment
 
-**Status: not deployed yet.** The configuration below is prepared, and the production builds run locally, but it has not been exercised on these services.
+**Status: deployed 25 December 2026.**
+
+| Part | Address |
+|---|---|
+| Web app (Vercel) | https://krikbuzz-live-nu-rust.vercel.app |
+| API (Render) | https://krikbuzz-live-api-9zz9.onrender.com |
+| WebSocket | `wss://krikbuzz-live-api-9zz9.onrender.com/ws?matchId=demo` |
+| Database | Neon, Singapore |
+
+The steps below recreate this setup. Render adds letters to the service address when the name is taken, so always copy it from the dashboard.
 
 Database first, then API, then web app.
 
