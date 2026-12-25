@@ -3,6 +3,7 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 :root {
+  --nav: calc(4rem + env(safe-area-inset-bottom));
   color-scheme: light;
   --bg: #f5f7fa; --surface: #ffffff; --raised: #eef2f6; --line: #e2e8f0; --line-strong: #7b8a9b;
   --ink: #17212b; --muted: #526171; --accent: #0d9f6e; --accent-ink: #0a7450; --on-accent: #04130c;
@@ -42,6 +43,11 @@
 }
 @utility pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 @utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+/* Typing on a phone: the keyboard leaves little height, so the bottom bar gives way to the conversation. */
+@media (max-height: 500px) and (max-width: 1023px) {
+  html:has(form:focus-within) { --nav: 0px; }
+  html:has(form:focus-within) .bottom-nav { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

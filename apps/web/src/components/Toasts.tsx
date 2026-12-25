@@ -6,7 +6,7 @@ const icons = { success: CircleCheck, error: CircleAlert, info: Info };
 export function Toasts() {
   const { toasts, dismiss } = useToasts();
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 lg:bottom-6">
+    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-16 z-50 flex flex-col items-center gap-2 lg:bottom-6 lg:top-auto">
       {toasts.map((t) => {
         const Icon = icons[t.tone];
         return (

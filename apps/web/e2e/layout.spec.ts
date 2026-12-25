@@ -44,3 +44,40 @@ for (const theme of ['dark', 'light'] as const) {
     expect(problems).toEqual([]);
   });
 }
+
+for (const [width, height] of [[320, 568], [360, 640], [390, 700], [412, 780], [768, 1024]] as const) {
+  test(`the chat and question boxes are in view without scrolling at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/signup?next=/match/demo?tab=chat');
+    await page.getByLabel('Display name').fill('Phone Fan');
+    await page.getByLabel('Email').fill(`phone-${width}-${Date.now()}@example.test`);
+    await page.getByLabel('Password', { exact: true }).fill('password-123');
+    await page.getByRole('button', { name: 'Create account' }).click();
+    // Visible means nothing covers it: the bottom bar once hid the message box completely.
+    const uncovered = (label: string) => page.getByLabel(label, { exact: true }).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.top + 2, r.bottom - 2].every((y) => document.elementFromPoint(r.left + 20, y) === el);
+    });
+    const box = page.getByLabel('Message', { exact: true });
+    await box.waitFor();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+    expect(await uncovered('Message')).toBe(true);
+    if (width < 700) {
+      await box.focus();
+      await page.setViewportSize({ width, height: 380 }); // the on-screen keyboard is open
+      await expect.poll(() => uncovered('Message')).toBe(true);
+      await box.fill(`Hello from ${width}`);
+      await page.getByRole('button', { name: 'Send message' }).click();
+      await expect(page.getByText(`Hello from ${width}`)).toBeVisible();
+      await expect(box).toHaveValue('');
+      await expect(box).toBeFocused();
+      await page.setViewportSize({ width, height });
+    }
+    await page.goto('/match/demo?tab=ask');
+    await page.getByLabel('Your question').waitFor();
+    expect(await uncovered('Your question')).toBe(true);
+    await page.getByRole('button', { name: 'What is the run rate?' }).click();
+    await expect(page.getByText(/Looked up from match data/)).toBeVisible();
+    await expect.poll(() => uncovered('Your question')).toBe(true);
+  });
+}

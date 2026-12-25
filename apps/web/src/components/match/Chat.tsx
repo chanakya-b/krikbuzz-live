@@ -44,7 +44,7 @@ export function Chat({ matchId, compact }: { matchId: string; compact?: boolean 
   }
 
   return (
-    <Card title="Fan chat" className={cx('flex flex-col', compact ? 'h-[30rem]' : 'h-[max(22rem,calc(100dvh-14rem))] lg:h-[36rem]')}
+    <Card title="Fan chat" className={cx('flex flex-col', compact ? 'h-[30rem]' : 'h-full lg:h-[36rem]')}
       action={status !== 'live' && <span role="status" className="text-[13px] text-muted">{status === 'disconnected' ? 'Offline' : 'Connecting'}</span>}>
       <div ref={list} role="log" aria-label="Messages" tabIndex={0} className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1"
         onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
@@ -74,7 +74,7 @@ export function Chat({ matchId, compact }: { matchId: string; compact?: boolean 
               <input ref={input} id={id} value={text} onChange={(e) => { setText(e.target.value); setError(null); }} maxLength={CHAT_MAX} autoComplete="off" enterKeyHint="send"
                 placeholder="Say something about the match" aria-describedby={error ? `${id}-error` : undefined} aria-invalid={!!error}
                 className="h-12 min-w-0 flex-1 rounded-xl border border-line-strong bg-bg px-3.5 text-base placeholder:text-muted" />
-              <Button type="submit" aria-label="Send message" busy={sending} disabled={!text.trim()} className="size-12 min-h-12 px-0">{!sending && <Send className="size-5" aria-hidden />}</Button>
+              <Button type="submit" aria-label="Send message" onMouseDown={(e) => e.preventDefault() /* keep the keyboard open and the layout still */} busy={sending} disabled={!text.trim()} className="size-12 min-h-12 px-0">{!sending && <Send className="size-5" aria-hidden />}</Button>
             </div>
             {text.length > CHAT_MAX - 40 && <p className="mt-1 text-right text-[13px] tabular-nums text-muted">{CHAT_MAX - text.length} left</p>}
           </form>

@@ -24,7 +24,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={GeistSans.variable} data-theme="dark" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
-      <body className="min-h-dvh pb-[calc(4rem+env(safe-area-inset-bottom))] antialiased lg:pb-10">
+      <body className="min-h-dvh pb-(--nav) antialiased lg:pb-10">
         <a href="#main" className="sr-only z-50 rounded-lg bg-accent px-4 py-3 font-medium text-on-accent focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
         <Providers>
           <Header />

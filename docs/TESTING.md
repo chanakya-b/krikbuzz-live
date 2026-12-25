@@ -6,7 +6,7 @@ Results from 25 December 2026 on an Apple silicon Mac with a local PostgreSQL 17
 |---|---|---|
 | Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
 | API, WebSocket, predictions, chat, AI | `pnpm test:api` | 62 tests: 61 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
-| Browser journeys, layout, accessibility | `pnpm test:e2e` | 21 passed (Chrome) |
+| Browser journeys, layout, accessibility | `pnpm test:e2e` | 26 passed (Chrome) |
 | Types | `pnpm typecheck` | Clean |
 
 The same suites also passed on GitHub Actions (Linux, Node.js 22, Chromium).
@@ -55,6 +55,7 @@ Checked on 25 December 2026 from India against the deployed services.
 - Commentary: 15 of 17 lines written by AI.
 - Chrome at 390 and 1440 px: score live within 3.3 s, balls arriving without a refresh, every match section loading, no console errors, no sideways scrolling.
 - Protected endpoints returned 401 without a login.
+- On an Android phone, the owner signed up, logged in and had two predictions scored correctly. That test also showed the chat box hidden behind the bottom bar on phones, which is now fixed and covered by tests at five screen sizes.
 
 ## What the suites cover
 
@@ -70,5 +71,5 @@ Checked on 25 December 2026 from India against the deployed services.
 
 - Other AI providers. The OpenAI-compatible format was tested only against a local stand-in.
 - The daily AI quota, and AI behaviour with many simultaneous fans on a free key.
-- Signup, predictions, chat and admin controls on the deployed site (they pass in the local browser suite).
-- Real phones, and Safari or Firefox.
+- Admin controls on the deployed site (they pass in the local browser suite).
+- iPhones, and Safari or Firefox.

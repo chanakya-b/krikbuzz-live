@@ -70,3 +70,21 @@ export function Scoreboard({ match, balls, status, headingLevel = 1 }: { match: 
     </section>
   );
 }
+
+/** One line of score, for phone screens where a conversation needs the room. */
+export function ScoreStrip({ match, status }: { match: MatchDto; status: ConnectionStatus }) {
+  const { score, state } = match;
+  const card = currentCard(state);
+  const need = state.completed ? state.result : card.target === null ? `Run rate ${score.runRate.toFixed(2)}` : `Need ${card.target - card.runs} from ${120 - card.legalBalls}`;
+  return (
+    <section aria-label="Score" className="flex shrink-0 items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-2.5">
+      <h1 className="sr-only">{match.teamA} v {match.teamB}</h1>
+      <Crest team={teamOf(match, card)} side={card.battingSide} />
+      <div className="min-w-0 flex-1">
+        <p className="text-xl font-extrabold leading-tight tabular-nums">{score.runs}/{score.wickets} <span className="text-sm font-medium text-muted">{score.overs} ov</span></p>
+        <p className="truncate text-[13px] tabular-nums text-muted">{need}</p>
+      </div>
+      <LiveBadge status={status} paused={match.simulator === 'stopped'} />
+    </section>
+  );
+}

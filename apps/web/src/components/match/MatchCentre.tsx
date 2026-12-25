@@ -12,7 +12,7 @@ import { Commentary } from './Commentary';
 import { Leaderboard } from './Leaderboard';
 import { Overview } from './Overview';
 import { Predictions } from './Predictions';
-import { Scoreboard } from './Scoreboard';
+import { Scoreboard, ScoreStrip } from './Scoreboard';
 import { Scorecard } from './Scorecard';
 
 const TABS = [['', 'Overview'], ['scorecard', 'Scorecard'], ['commentary', 'Commentary'], ['predictions', 'Predictions'], ['leaderboard', 'Leaderboard'], ['chat', 'Fan chat'], ['ask', 'Ask the Match']] as const;
@@ -44,23 +44,26 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     return <div className="space-y-3" aria-busy="true"><Skeleton className="h-64" /><Skeleton className="h-12" /><Skeleton className="h-80" /><SlowHint /></div>;
   }
   const { match, balls, summaries, status } = live;
+  const strip = !wide && (tab === 'chat' || tab === 'ask');
+  // On phones and tablets the chat fills exactly the space between header and bottom bar, so its message box is always in view.
+  const fill = !wide && tab === 'chat';
   return (
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start lg:gap-5 xl:grid-cols-[minmax(0,1fr)_25rem]">
-      <div className="min-w-0">
-        <Scoreboard match={match} balls={balls} status={status} />
+      <div className={cx('min-w-0', fill && 'flex h-[calc(100dvh-3.5rem-var(--nav)-1.5rem)] min-h-[19rem] flex-col sm:h-[calc(100dvh-3.5rem-var(--nav)-2rem)]')}>
+        {strip ? <ScoreStrip match={match} status={status} /> : <Scoreboard match={match} balls={balls} status={status} />}
         {status === 'disconnected' && (
           <div role="alert" className="mt-3 flex items-center gap-3 rounded-xl border border-line-strong bg-raised py-1 pl-4 pr-1 text-sm">
             <WifiOff className="size-4 shrink-0" aria-hidden /><span className="flex-1">You’re offline. Missed balls will load when you reconnect.</span>
             <Button tone="ghost" className="text-accent-ink" onClick={retryConnection}>Retry</Button>
           </div>
         )}
-        <nav ref={nav} aria-label="Match sections" className="no-scrollbar sticky top-14 z-20 -mx-3 mt-1 flex overflow-x-auto border-b border-line bg-bg px-3 sm:-mx-5 sm:px-5 lg:mx-0 lg:px-0">
+        <nav ref={nav} aria-label="Match sections" className="no-scrollbar sticky top-14 z-20 -mx-3 mt-1 flex shrink-0 overflow-x-auto border-b border-line bg-bg px-3 sm:-mx-5 sm:px-5 lg:mx-0 lg:px-0">
           {TABS.map(([id, label]) => (
             <Link key={id} href={id ? `?tab=${id}` : `/match/${matchId}`} scroll={false} replace aria-current={id === tab ? 'page' : undefined}
               className={cx('flex min-h-12 shrink-0 items-center border-b-[3px] px-3 text-[15px] font-medium transition-colors', id === tab ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink')}>{label}</Link>
           ))}
         </nav>
-        <div className="mt-3 sm:mt-4">
+        <div className={cx('mt-3 sm:mt-4', fill && 'min-h-0 flex-1')}>
           {tab === '' && <Overview match={match} balls={balls} summaries={summaries} />}
           {tab === 'scorecard' && <Scorecard match={match} />}
           {tab === 'commentary' && <Commentary match={match} balls={balls} />}

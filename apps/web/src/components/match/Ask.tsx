@@ -12,9 +12,9 @@ export function Ask({ matchId }: { matchId: string }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const busy = turns.some((t) => !t.answer && !t.error);
-  const end = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const id = useId();
-  useEffect(() => { if (turns.length) end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [turns]);
+  useEffect(() => { if (turns.length) form.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [turns]);
 
   async function ask(question: string) {
     const q = question.trim();
@@ -45,12 +45,11 @@ export function Ask({ matchId }: { matchId: string }) {
             ) : <p role="status" className="animate-beat text-[15px] text-muted">Checking the match data</p>}
           </div>
         ))}
-        <div ref={end} />
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); void ask(text); }} className="mt-4 flex gap-2">
+      <form ref={form} onSubmit={(e) => { e.preventDefault(); void ask(text); }} className="mt-4 flex scroll-mb-[calc(var(--nav)+0.75rem)] gap-2">
         <label htmlFor={id} className="sr-only">Your question</label>
         <input id={id} value={text} onChange={(e) => setText(e.target.value)} maxLength={300} autoComplete="off" enterKeyHint="send" placeholder="Ask a question" className="h-12 min-w-0 flex-1 rounded-xl border border-line-strong bg-bg px-3.5 text-base placeholder:text-muted" />
-        <Button type="submit" aria-label="Ask" busy={busy} disabled={text.trim().length < 2} className="size-12 min-h-12 px-0">{!busy && <Send className="size-5" aria-hidden />}</Button>
+        <Button type="submit" aria-label="Ask" onMouseDown={(e) => e.preventDefault() /* keep the keyboard open and the layout still */} busy={busy} disabled={text.trim().length < 2} className="size-12 min-h-12 px-0">{!busy && <Send className="size-5" aria-hidden />}</Button>
       </form>
       <ul className="mt-3 flex flex-wrap gap-2" aria-label="Suggested questions">
         {SUGGESTIONS.map((s) => <li key={s}><button type="button" disabled={busy} onClick={() => ask(s)} className="min-h-11 rounded-full border border-line px-4 text-left text-sm font-medium hover:border-line-strong hover:bg-raised disabled:opacity-55">{s}</button></li>)}

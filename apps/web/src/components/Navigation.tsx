@@ -82,7 +82,7 @@ function BottomItems() {
 }
 export function BottomNav() {
   return (
-    <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-safe lg:hidden">
+    <nav aria-label="Primary" className="bottom-nav fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-safe lg:hidden">
       <div className="mx-auto flex h-16 max-w-xl"><Suspense><BottomItems /></Suspense></div>
     </nav>
   );
