@@ -6,6 +6,7 @@
   "engines": { "node": ">=20.9" },
   "packageManager": "pnpm@10.34.10",
   "scripts": {
+    "postinstall": "prisma generate",
     "setup": "node scripts/setup-env.mjs && pnpm db:generate",
     "db:start": "node scripts/dev-db.mjs",
     "db:generate": "prisma generate",
