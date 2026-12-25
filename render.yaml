@@ -1,0 +1,23 @@
+# Render Blueprint for the API. The web app deploys to Vercel with root directory apps/web.
+services:
+  - type: web
+    name: krikbuzz-live-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install -g pnpm@10.34.10 && pnpm install --frozen-lockfile --prod=false && pnpm build:api
+    startCommand: pnpm db:migrate && pnpm start:api
+    healthCheckPath: /api/health
+    numInstances: 1
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: ADMIN_PASSWORD, generateValue: true }
+      - { key: ADMIN_EMAIL, sync: false }
+      - { key: DATABASE_URL, sync: false }
+      - { key: FRONTEND_URL, sync: false }
+      - { key: AI_PROVIDER, sync: false }
+      - { key: AI_API_KEY, sync: false }
+      - { key: AI_MODEL, sync: false }
+      - { key: REDIS_URL, sync: false }

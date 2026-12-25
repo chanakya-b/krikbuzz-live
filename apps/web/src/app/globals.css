@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+:root {
+  color-scheme: light;
+  --bg: #f5f7fa; --surface: #ffffff; --raised: #eef2f6; --line: #e2e8f0; --line-strong: #7b8a9b;
+  --ink: #17212b; --muted: #526171; --accent: #0d9f6e; --accent-ink: #0a7450; --on-accent: #04130c;
+  --live: #dc2626; --live-ink: #c81e1e; --extra: #fde9b8; --extra-ink: #6b4300;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0b0f14; --surface: #151d27; --raised: #1b2632; --line: #293443; --line-strong: #6b7a8c;
+  --ink: #f4f7fa; --muted: #a4b0be; --accent: #16c784; --accent-ink: #2bd896; --on-accent: #06140e;
+  --live: #ef4444; --live-ink: #fb7f7f; --extra: #4a3608; --extra-ink: #ffd98a;
+}
+@theme inline {
+  --color-bg: var(--bg); --color-surface: var(--surface); --color-raised: var(--raised);
+  --color-line: var(--line); --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink); --color-muted: var(--muted);
+  --color-accent: var(--accent); --color-accent-ink: var(--accent-ink); --color-on-accent: var(--on-accent);
+  --color-live: var(--live); --color-live-ink: var(--live-ink);
+  --color-four: #2563eb; --color-six: #7c3aed; --color-wicket: #dc2626;
+  --color-extra: var(--extra); --color-extra-ink: var(--extra-ink);
+  --color-side-a: #1d5fd1; --color-side-b: #b93c0b;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --animate-pop: pop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --animate-arrive: arrive 280ms ease-out;
+  --animate-beat: beat 1.8s ease-in-out infinite;
+}
+@keyframes pop { from { transform: scale(0.7); opacity: 0.3; } }
+@keyframes arrive { from { transform: translateY(-6px); opacity: 0; } }
+@keyframes beat { 50% { opacity: 0.35; } }
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 7.5rem; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); overflow-wrap: break-word; }
+  h1, h2, h3 { text-wrap: balance; }
+  button, [role='button'], summary, label:has(input[type='radio']) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+}
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+@utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

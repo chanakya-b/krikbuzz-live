@@ -1,0 +1,41 @@
+# Deployment
+
+**Status: not deployed yet.** The configuration below is prepared, and the production builds run locally, but it has not been exercised on these services.
+
+Database first, then API, then web app.
+
+## 1. Neon (PostgreSQL)
+
+Create a project, ideally in the same region as the API (`render.yaml` uses Singapore). Copy the **direct** connection string, not the pooled one: migrations need it, and one long-running server does not need a pooler.
+
+## 2. Render (API)
+
+Create a Blueprint from the repository; it reads `render.yaml`. Fill in:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | Neon connection string |
+| `ADMIN_EMAIL` | Email for the admin login |
+| `FRONTEND_URL` | The Vercel address, for example `https://your-app.vercel.app` |
+| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | Optional |
+| `REDIS_URL` | Optional, Upstash TCP address (`rediss://...`) |
+
+`JWT_SECRET` and `ADMIN_PASSWORD` are generated; read the password in the Render dashboard. Migrations and seeding run on every start.
+
+## 3. Vercel (web app)
+
+Import the repository with root directory `apps/web`. Set `NEXT_PUBLIC_API_URL=https://<api>.onrender.com` and `NEXT_PUBLIC_WS_URL=wss://<api>.onrender.com`. These are built in, so redeploy after changing them. Then set `FRONTEND_URL` on Render to the final Vercel address.
+
+## 4. Check it
+
+- `https://<api>/api/health` returns `{"status":"ok"}`.
+- `https://<api>/api/matches/demo` shows `lastSeq` rising between two requests.
+- The web app shows **Live**, and the score changes without a refresh.
+
+## Free-tier limits
+
+Checked 25 December 2026.
+
+- Render's free service [sleeps after 15 minutes](https://render.com/docs/free) without incoming HTTP requests or WebSocket messages and takes about a minute to wake. The match pauses, then resumes. The app tells waiting visitors why.
+- [Neon's free plan](https://neon.com/pricing) includes 100 compute-hours a month, about 16 days of continuous play at the smallest size.
+- Open the site a couple of minutes before a demonstration.

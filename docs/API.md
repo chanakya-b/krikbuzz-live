@@ -1,0 +1,69 @@
+# API
+
+Base path `/api`. JSON in and out. Protected endpoints need `Authorization: Bearer <token>`.
+
+Errors always look like this, with `fields` present for validation errors:
+
+```json
+{ "error": { "code": "PREDICTION_LOCKED", "message": "Over 5 has already begun, so predictions are locked." } }
+```
+
+| Method and path | Access | Success | Notable errors |
+|---|---|---|---|
+| `GET /health` | Public | `200 {"status":"ok"}` | |
+| `POST /auth/signup` | Public | `201 {token, user}` | 400, 409 `EMAIL_TAKEN` |
+| `POST /auth/login` | Public | `200 {token, user}` | 401, 429 after 10 a minute |
+| `GET /auth/me` | User | `200 {user}` | 401 |
+| `GET /matches` | Public | `200 {matches}` | |
+| `GET /matches/:id` | Public | `200 {match}` | 404 |
+| `GET /matches/:id/balls?since=` | Public | `200 {balls}` | 400, 404 |
+| `POST /matches/:id/predictions` | User | `201 {prediction}` | 400, 409 `PREDICTION_LOCKED`, `DUPLICATE_PREDICTION`, `MATCH_OVER` |
+| `GET /matches/:id/predictions/me` | User | `200 {predictions}` | 401 |
+| `GET /matches/:id/leaderboard` | Public | `200 {leaderboard}` | 404 |
+| `GET /matches/:id/chat` | Public | `200 {messages}`, latest 50 | 404 |
+| `POST /matches/:id/chat` | User | `201 {message}` | 400, 422 `MESSAGE_REJECTED`, 429 |
+| `POST /matches/:id/ask` | Public | `200 {answer, source}` | 400, 429 after 20 a minute |
+| `GET /matches/:id/summaries` | Public | `200 {summaries}`, latest 2 | 404 |
+| `POST /matches/:id/simulate` | Admin | `200 {action, simulator, seqs, match}` | 401, 403, 409 |
+
+## Details
+
+**Balls.** Returns stored balls with `seq` greater than `since`, ascending. Without `since`, returns everything stored. Use `match.cycleStartSeq - 1` to get just the current play-through.
+
+**Over numbers** run from 1 to 20: over 5 is the fifth over. `ballNumber` is the legal ball being attempted, so a wide repeats it. Scores use completed-over notation: `4.3`, then `5.0`.
+
+**Predictions.** `{"innings": 1, "over": 5, "bucket": "6-10"}`. Buckets: `0-5`, `6-10`, `11+`. Any over that has not begun is allowed. An over begins with its first delivery, legal or not.
+
+**Leaderboard.** Ordered by points, then exact predictions. Fans equal on both share a rank (1, 1, 3).
+
+**Simulate.** The body is optional.
+
+| Field | Values |
+|---|---|
+| `action` | `ball` (default), `start`, `stop`, `reset` (new match) |
+| `count` | 1 to 36 balls, default 1 |
+| `outcome` | `dot`, `1`, `2`, `3`, `4`, `6`, `wicket`, `wide`, `no_ball`. Random if omitted |
+
+## WebSocket
+
+`/ws?matchId=demo&since=105`
+
+`since` is the last sequence you hold. Omit it for live events only; use `0` for everything stored.
+
+| Event | Meaning |
+|---|---|
+| `hello` | `since`, `lastSeq`. If `lastSeq` is below yours, the server's data was rebuilt: reload |
+| `ball` | `seq`, `ball`, and on live balls `match`, the full state after it |
+| `replay_complete` | History sent; `count`, `lastSeq` |
+| `match` | Full match state |
+| `commentary` | `ballSeq`, `commentary: {text, source}` where source is `ai` or `fallback` |
+| `chat` | `message` |
+| `over_complete` | `innings`, `over`, `runs`, `bucket`. Predictions are settled |
+| `summary` | Innings overview and three highlights |
+| `pong` | Reply to `{"type":"ping"}` |
+
+```json
+{ "type": "ball", "seq": 106, "matchId": "demo", "ball": { "innings": 1, "overNumber": 5, "ballNumber": 3, "batter": "...", "bowler": "...", "batterRuns": 4, "totalRuns": 4, "isWicket": false } }
+```
+
+Close codes: `4400` invalid parameters, `4404` unknown match, `1012` server restarting (reconnect).
