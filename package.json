@@ -10,7 +10,7 @@
     "setup": "node scripts/setup-env.mjs && pnpm db:generate",
     "db:start": "node scripts/dev-db.mjs",
     "db:generate": "prisma generate",
-    "db:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy",
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
     "db:seed": "pnpm --filter @krikbuzz/api seed",
     "dev": "pnpm --parallel --filter @krikbuzz/api --filter @krikbuzz/web dev",
     "dev:api": "pnpm --filter @krikbuzz/api dev",
