@@ -1,31 +1,34 @@
 # Testing
 
-Results from 26 December 2026 on an Apple silicon Mac with a local PostgreSQL 17.
+Results from 27 December 2026 on an Apple silicon Mac with a local PostgreSQL 17.
 
 | Suite | Command | Result |
 |---|---|---|
-| Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
-| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 90 tests: 89 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
-| Browser journeys, layout, accessibility | `pnpm test:e2e` | 28 tests, all passed |
+| Scoring engine and prediction rules | `pnpm test:unit` | 24 passed |
+| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 96 tests: 95 pass locally, and the Redis one is skipped unless `TEST_REDIS_URL` is set |
+| Browser journeys, layout, accessibility | `pnpm test:e2e` | 29 tests, all passed on GitHub Actions. Locally the 14 journeys were run and passed |
 | Types | `pnpm typecheck` | Clean |
 
-The same suites also passed on GitHub Actions (Linux, Node.js 22, Chromium).
+All suites pass on GitHub Actions (Linux, Node.js 22, Chromium), including the Redis test: 24, 96 and 29 passed.
 
 The Redis test passed locally against Redis 7.4.2 and runs on every GitHub Actions build.
 
 ## Delivery to 50 fans
 
-`pnpm loadtest`: 50 WebSocket clients for 25 seconds, server in its own process, a ball every 0.5 s (five times the normal rate), one client cut off every second.
+**On the live site**, 27 December 2026, 50 WebSocket clients in India for 45 seconds, with one of ten cut off every 3 seconds:
 
 | Measure | Result |
 |---|---|
-| Live deliveries measured | 2,613 |
-| Latency p50 / p95 / p99 | 10 / 13 / 17 ms |
-| Maximum latency | 18 ms (requirement: 1,000 ms) |
-| Forced reconnects | 24 |
+| Fans connected | 50 of 50 |
+| Deliveries measured | 1,032 |
+| Delay p50 / p95 / p99 | 80 / 137 / 176 ms |
+| Longest delay | 232 ms (requirement: 1,000 ms) |
+| Reconnects | 14 |
 | Missing, duplicate, out-of-order balls | 0, 0, 0 |
 
-Latency runs from generating the ball, before it is stored, to receipt. Server and clients shared one machine, so internet latency is not included.
+Delay runs from generating the ball to receipt, so it includes storing it and the internet. It relies on the two clocks agreeing, which was checked only to the second. Earlier that night, with a whole scorecard in every message, the same test had a p99 of 682 ms and a longest delay of 2,956 ms. That is why messages are now small. One run is a sample, not a guarantee: a free server and a home network both vary.
+
+**Locally**, `pnpm loadtest` with 50 clients for 25 seconds, a ball every 0.5 s (five times the normal rate) and one client cut off every second: 2,602 deliveries, p50 9 ms, p99 15 ms, longest 16 ms, 24 reconnects, and no missing, duplicate or out-of-order balls.
 
 ## Ball timing and startup
 
@@ -49,9 +52,19 @@ The running app was watched on the evening of 26 December, with the daily quota 
 
 Earlier the same day the main models wrote 252 of 359 lines (70%) on the live site, before lost lines were retried.
 
-Forty-three questions about ranks, overs and wickets were checked against a live scorecard. The wrong answers found this way are now tests.
+Forty-three questions about ranks, overs and wickets were checked against a live scorecard. The wrong answers found this way are now tests. On 27 December another 36 questions, many of them rewordings about who is yet to bat and partnerships, were checked against a live scorecard with the AI switched off. Two wrong answers and several needless refusals were fixed and became tests.
 
 ## Live deployment
+
+Checked again on 27 December 2026, after the last code change:
+
+- Fresh browser session with no cookies or saved data, phone size: home, match centre live within 4 s, score changing without a refresh, every section opening, no console errors, no sideways scrolling. It contacted only the site and its API. On desktop size, the overview, scorecard, commentary, predictions and Ask the Match were checked.
+- Contract: health, matches, balls since a sequence, leaderboard and questions answered as specified. Predictions, chat and simulate returned 401 without a login or with a forged token.
+- Longest gap between balls: 2,517 ms.
+- Three redeploys that night: the match carried on after each.
+- AI: 1,790 lines written by the model in the three hours from 2 PM on 26 December, until the free daily quota ran out. The latest checks ran with the quota spent, so answers came from the exact lookups.
+
+### Earlier checks
 
 Checked on 25 December 2026 from India, before the changes of 26 December.
 
@@ -80,5 +93,7 @@ Checked on 25 December 2026 from India, before the changes of 26 December.
 
 - Other AI providers. The OpenAI-compatible format was tested only against a local stand-in.
 - The daily AI quota, and AI behaviour with many simultaneous fans on a free key.
-- Admin controls on the deployed site (they pass in the local browser suite).
+- Signing in with the public test logins on the deployed site. Both accounts exist there with the right roles, and the same logins pass in automated tests.
+- Admin controls on the deployed site (they pass in the browser suite).
+- Waking from sleep on Render.
 - iPhones, and Safari or Firefox.
