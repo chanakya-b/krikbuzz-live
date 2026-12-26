@@ -49,12 +49,41 @@ describe('without a provider', () => {
       ['How many sixes?', /1 six/],
       ['How many extras?', /1 extra/],
       ['How many runs has Deshmukh scored?', /5 runs off 2 balls/],
-      ['Who has the most wickets?', /has the most wickets/],
+      ['Who has the most wickets?', /^Chetan Poojary is the top wicket taker/],
       ['How many balls are left?', /114 balls/],
       ['Who won?', /still in progress/],
       ['How many runs have Bengaluru Blazers scored?', /not batted yet/],
     ];
     for (const [q, r] of cases) expect((await ask(i, q)).answer, q).toMatch(r);
+  });
+  it('answers any rank exactly, and says when there is no such rank', async () => {
+    // Four have batted: Kulkarni 6 (2) out, Deshmukh 5 (2), and two yet to score.
+    const cases: [string, RegExp][] = [
+      ['top scorer?', /^Rohan Kulkarni is the top run scorer, with 6 runs off 2 balls/],
+      ['Who is the second top scorer?', /^Aarav Deshmukh is the second highest/],
+      ['2nd best batsman', /^Aarav Deshmukh is the second highest/],
+      ['fourth top scorer?', /^Only 3 batters have batted so far, so there is no fourth/],
+      ['fifth top scorer?', /^Only 3 batters have batted so far, so there is no fifth/],
+      ['6th top batsman', /so there is no sixth/],
+      ['fifth top scorer for Mumbai Monsoons', /Only 3 batters have batted for Mumbai Monsoons so far|Only 3 batters have batted.*so there is no fifth/],
+      ['second top scorer for Bengaluru Blazers', /Bengaluru Blazers have not batted yet/],
+      ['top 2 scorers', /Rohan Kulkarni.*Aarav Deshmukh/],
+      ['third most wickets', /Only 1 bowler has bowled so far/],
+      ['most expensive bowler', /most expensive bowler, with an economy of 12\.00/],
+      ['Who hit the most sixes?', /^Rohan Kulkarni is the top six hitter, with 1 six/],
+      ['second most sixes', /^Only 1 player has hit a six/],
+      ['what happened in over 1?', /^Over 1 of the Mumbai Monsoons innings.*12 runs with 1 wicket/],
+      ['what happened in over 5?', /^Over 5 was not bowled.*yet/],
+      ['who was the first wicket?', /^Rohan Kulkarni was the first Mumbai Monsoons wicket/],
+      ['who was the second wicket?', /lost only 1 wicket/],
+      ['how many runs in the last 5 overs', /completed only 1 over/],
+    ];
+    for (const [q, r] of cases) expect((await ask(i, q)).answer, q).toMatch(r);
+  });
+  it('never answers a different question from the one asked', async () => {
+    for (const q of ['how many fours has the top scorer hit', 'highest partnership', 'how many ducks', 'who is the oldest scorer', 'second last over', 'average score', 'why did the first wicket fall if at all before over 3']) {
+      expect((await ask(i, q)).answer, q).toBe(CANNOT_ANSWER);
+    }
   });
   it('says so when the data cannot answer', async () => {
     for (const q of ['Who will win the match?', 'What is the weather?', 'What is his career average?', 'Who won the toss?', 'How old is the bowler?', 'Tell me a joke']) {
@@ -78,7 +107,7 @@ describe('without a provider', () => {
 describe('with a provider', () => {
   let i: Instance;
   const stub = new StubAi();
-  const good = (_s: string, u: any) => ({ lines: u.map((b: any) => ({ seq: b.seq, text: `${b.batter} faces ${b.bowler}, ball ${b.ball}.` })) });
+  const good = (_s: string, u: any) => ({ lines: (u.balls ?? []).map((b: any) => ({ seq: b.seq, text: `${b.batter} faces ${b.bowler}, ball ${b.ball}.` })) });
   beforeAll(async () => { i = await boot(freshDatabase('ai1'), await stub.start()); });
   beforeEach(() => { stub.status = 200; stub.delayMs = 0; stub.handler = good; });
   afterAll(async () => { await i?.stop(); stub.stop(); });
@@ -119,7 +148,7 @@ describe('with a provider', () => {
     const c = await connect(i.port);
     stub.delayMs = 2000;
     const [stuck] = await bowl(i, '4');
-    await until(() => stub.calls.some((x) => Array.isArray(x.user) && x.user.some((b: any) => b.seq === stuck!.seq)));
+    await until(() => stub.calls.some((x) => x.user.balls?.some((b: any) => b.seq === stuck!.seq)));
     stub.delayMs = 0;
     const [next] = await bowl(i, '6');
     i.ctx.commentary.enqueue(next!.ball); // announced twice, for example by a retry
@@ -127,7 +156,7 @@ describe('with a provider', () => {
     expect(c.of('commentary')[0]!.ballSeq).toBe(next!.seq);
     await until(() => c.of('commentary').length === 2);
     expect(c.of('commentary')[1]).toMatchObject({ ballSeq: stuck!.seq, commentary: { source: 'ai' } });
-    const asked = stub.calls.filter((x) => Array.isArray(x.user)).flatMap((x) => x.user.map((b: any) => b.seq)).filter((s) => s === next!.seq || s === stuck!.seq);
+    const asked = stub.calls.filter((x) => x.user.balls).flatMap((x) => x.user.balls.map((b: any) => b.seq)).filter((s) => s === next!.seq || s === stuck!.seq);
     expect(asked).toHaveLength(2);
     c.close();
   });
@@ -144,7 +173,7 @@ describe('with a provider', () => {
   });
   it('replaces lines that contradict the ball', async () => {
     const c = await connect(i.port);
-    stub.handler = (_s, u) => ({ lines: u.map((b: any) => ({ seq: b.seq, text: 'SIX! That brings up a century on 100!' })) });
+    stub.handler = (_s, u) => ({ lines: (u.balls ?? []).map((b: any) => ({ seq: b.seq, text: 'SIX! That brings up a century on 100!' })) });
     await bowl(i, 'dot');
     await until(() => c.of('commentary').length === 1);
     expect(c.of('commentary')[0]!.commentary.source).toBe('fallback');
@@ -159,6 +188,62 @@ describe('with a provider', () => {
     expect(r.answer).not.toContain('987');
     stub.handler = () => ({ answerable: false });
     expect((await ask(i, 'What is the capital of France?')).answer).toBe(CANNOT_ANSWER);
+  });
+  it('does not swap in another answer when the model says it cannot answer', async () => {
+    stub.handler = () => ({ answerable: false });
+    expect((await ask(i, 'Which over had the best run rate for the bowler?')).answer).not.toMatch(/Monsoons are/);
+    expect((await ask(i, 'ninth top scorer')).answer).toMatch(/so there is no ninth/);
+  });
+  it('lets the model reword a verified answer, but not change it', async () => {
+    const { answer: verified } = await ask(i, 'second top scorer'); // the model has just been told to refuse, so this is the scorecard's own
+    const seen: any[] = [];
+    stub.handler = (_s, u) => { seen.push(u); return { answerable: true, answer: `Well, ${u.verified}` }; };
+    const r = await ask(i, 'second top scorer');
+    expect(r.source).toBe('ai');
+    expect(seen[0].verified).toBeTruthy();
+    stub.handler = () => ({ answerable: true, answer: 'Karthik Hegde is second with 99 runs.' });
+    const wrong = await ask(i, 'second top scorer');
+    expect(wrong).toEqual({ answer: seen[0].verified, source: 'fallback' });
+    expect(verified).toBeTruthy();
+  });
+  it('gives a refused line a second chance, and tells the model what it has already said', async () => {
+    const c = await connect(i.port);
+    let first = true;
+    stub.handler = (_s, u) => {
+      const text = first ? 'SIX! What a hit!' : `${u.balls[0].batter} looks up at the scoreboard.`;
+      first = false;
+      return { lines: u.balls.map((b: any) => ({ seq: b.seq, text })) };
+    };
+    const [e] = await bowl(i, '1');
+    await until(() => c.of('commentary').some((x) => x.ballSeq === e!.seq && x.commentary.source === 'ai'));
+    const mine = stub.calls.filter((x) => x.user.balls?.some((b: any) => b.seq === e!.seq));
+    expect(mine).toHaveLength(2);
+    expect(mine[0]!.user.balls[0]).toMatchObject({ style: expect.any(String), batterNow: expect.stringMatching(/\d+ off \d+/), overSoFar: expect.any(String) });
+    expect(Array.isArray(mine[0]!.user.recent)).toBe(true);
+    c.close();
+  });
+  it('spreads calls out as the hourly allowance runs low, and still covers every ball', async () => {
+    const x = await boot(freshDatabase('ai5'), { ...await stub.start(), AI_HOURLY_LIMIT: '3', SIMULATOR_NORMAL_DELAY_MS: '50' });
+    const c = await connect(x.port);
+    const from = stub.calls.length;
+    for (let k = 0; k < 12; k++) { await bowl(x, '1'); await new Promise((r) => setTimeout(r, 120)); }
+    await until(() => c.of('commentary').filter((e) => e.commentary.source === 'fallback').length > 0);
+    await until(async () => (await x.ctx.prisma.commentary.count()) === 12);
+    expect(stub.calls.length - from).toBeLessThanOrEqual(3);
+    c.close();
+    await x.stop();
+  });
+  it('makes no commentary calls for fans whose page is hidden', async () => {
+    const c = await connect(i.port);
+    c.ws.send('{"type":"away"}');
+    await until(() => i.ctx.hub.viewers() === 0);
+    const calls = stub.calls.length;
+    await bowl(i, '4');
+    await until(() => c.of('commentary').length === 1);
+    expect([stub.calls.length - calls, c.of('commentary')[0]!.commentary.source]).toEqual([0, 'fallback']);
+    c.ws.send('{"type":"back"}');
+    await until(() => i.ctx.hub.viewers() === 1);
+    c.close();
   });
   it('keeps the match and answers going when the provider fails, then pauses calls', async () => {
     const c = await connect(i.port);
@@ -180,13 +265,13 @@ describe('request budget', () => {
   const provider = async (stub: StubAi, perMinute: string) =>
     createProvider(loadEnv({ ...(await stub.start()), DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32), AI_REQUESTS_PER_MINUTE: perMinute }))!;
 
-  it('keeps half of each minute for people, and never exceeds the limit', async () => {
+  it('keeps part of each minute for people, and never exceeds the limit', async () => {
     const stub = new StubAi();
     const ai = await provider(stub, '6');
-    for (let k = 0; k < 3; k++) await ai.complete({ ...req, background: true });
+    for (let k = 0; k < 4; k++) await ai.complete({ ...req, background: true });
     expect([ai.availableInBackground, ai.available, ai.paused]).toEqual([false, true, false]);
     await expect(ai.complete({ ...req, background: true })).rejects.toThrow(/budget/);
-    for (let k = 0; k < 3; k++) await ai.complete(req);
+    for (let k = 0; k < 2; k++) await ai.complete(req);
     expect(ai.available).toBe(false);
     await expect(ai.complete(req)).rejects.toThrow(/budget/);
     expect(stub.calls).toHaveLength(6);
@@ -214,13 +299,26 @@ describe('request budget', () => {
     await expect(ai.complete(req)).rejects.toThrow(/budget/); // three each, and no more
     stub.stop();
   });
+  it('moves to a later model when the daily quota of the first ones is spent', async () => {
+    const stub = new StubAi();
+    const ai = createProvider(loadEnv({ ...(await stub.start()), DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32), AI_MODEL: 'a', AI_FALLBACK_MODEL: 'b, c' }))!;
+    stub.spent.add('a').add('b');
+    await ai.complete({ ...req, background: true });
+    await ai.complete({ ...req, background: true });
+    expect(stub.models).toEqual(['a', 'b', 'c', 'c']); // the spent ones are not asked again
+    expect([ai.paused, ai.availableInBackground]).toEqual([false, true]);
+    stub.spent.add('c');
+    await expect(ai.complete({ ...req, background: true })).rejects.toThrow('429');
+    expect(ai.paused).toBe(true);
+    stub.stop();
+  });
   it('after a refusal, waits only as long as the provider asks', async () => {
     const stub = new StubAi();
     const ai = await provider(stub, '100');
     stub.status = 429;
     stub.headers = { 'retry-after': '1' };
     await expect(ai.complete(req)).rejects.toThrow('429');
-    expect(ai.paused).toBe(true);
+    expect(ai.available).toBe(false);
     stub.status = 200;
     await until(() => ai.available, 2000);
     await ai.complete(req);
@@ -244,7 +342,7 @@ describe('grounding checks', () => {
     const b = { batter: 'Ishaan Patkar', bowler: 'Tejas Murthy', batterRuns: 4, extras: 0, totalRuns: 4, inningsRuns: 5, inningsWickets: 0 } as BallDto;
     expect(commentaryMatchesBall('Murthy is punched away through the field by Patkar for four!', b)).toBe(false);
     expect(commentaryMatchesBall('Patkar drives through the covers for four!', b)).toBe(false);
-    for (const t of ['Four! Patkar is off the mark.', 'Four, down the leg side from Murthy.', 'Four, and it strays down leg.', 'Four! Murthy starts his spell badly.', 'Four, and the score moves to sixty.']) {
+    for (const t of ['Four! Patkar is off the mark.', 'Four, down the leg side from Murthy.', 'Four, and it strays down leg.', 'Four, after a huge appeal!', 'Four! Murthy starts his spell badly.', 'Four, and the score moves to sixty.']) {
       expect(commentaryMatchesBall(t, b), t).toBe(false);
     }
     expect(commentaryMatchesBall('Four! Patkar will enjoy that one, and Murthy will not.', b)).toBe(true);
@@ -253,6 +351,8 @@ describe('grounding checks', () => {
     const b = { batter: 'A B', bowler: 'C D', batterRuns: 0, extras: 0, totalRuns: 0, isWicket: true, wicketType: 'caught', inningsRuns: 19, inningsWickets: 3 } as BallDto;
     expect(commentaryMatchesBall('Gone! Caught, and the score slips to 19/3.', b)).toBe(true);
     expect(commentaryMatchesBall('Gone! Caught at slip, 19/3.', b)).toBe(false);
+    expect(commentaryMatchesBall('Got him! D has to go, 19/3 now!', b)).toBe(true);
+    expect(commentaryMatchesBall('A quiet single there.', b)).toBe(false);
   });
   it('compares figures written as digits or words', () => {
     expect(numbersAreGrounded('They need 13 from two overs', '{"a":13,"b":2}')).toBe(true);

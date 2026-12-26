@@ -7,11 +7,13 @@ export interface CompletionRequest {
   timeoutMs: number;
   /** Background work may not use the share of the budget kept for people waiting on a reply. */
   background?: boolean;
+  /** Higher is more varied. */
+  temperature?: number;
 }
 export interface AiProvider {
   /** False while every model is paused or this minute's request budget is spent. */
   readonly available: boolean;
-  /** False while the provider is paused. Background work can wait for budget, but not for this. */
+  /** True when no model is expected back within a minute, for example because the daily quota is spent. */
   readonly paused: boolean;
   /** Whether background work may make a call now. */
   readonly availableInBackground: boolean;
@@ -21,14 +23,30 @@ export interface AiProvider {
 /** The provider refused the content itself, which is different from being unavailable. */
 export class AiBlockedError extends Error {}
 
-const DEFAULTS = {
-  gemini: { model: 'gemini-3.1-flash-lite', fallback: 'gemini-flash-lite-latest', base: 'https://generativelanguage.googleapis.com/v1beta' },
-  openai: { model: 'gpt-4o-mini', fallback: undefined, base: 'https://api.openai.com/v1' },
+interface ModelInfo {
+  name: string;
+  /** Lower tiers are used first. Every model has its own free quota, so later tiers take over when earlier ones run out. */
+  tier: number;
+  /** Too small a quota for commentary: kept for questions and moderation. */
+  peopleOnly?: boolean;
+}
+const DEFAULTS: Record<'gemini' | 'openai', { models: ModelInfo[]; base: string }> = {
+  gemini: {
+    models: [
+      { name: 'gemini-3.1-flash-lite', tier: 0 }, { name: 'gemini-flash-lite-latest', tier: 0 },
+      { name: 'gemma-4-26b-a4b-it', tier: 1 }, { name: 'gemini-3-flash-preview', tier: 2, peopleOnly: true },
+    ],
+    base: 'https://generativelanguage.googleapis.com/v1beta',
+  },
+  openai: { models: [{ name: 'gpt-4o-mini', tier: 0 }], base: 'https://api.openai.com/v1' },
 };
 const MAX_FAILURES = 3;
 const COOL_DOWN_MS = 60_000;
+/** An overloaded model is often back within seconds. */
+const BUSY_MS = 8000;
+const MAX_ATTEMPTS = 4;
 /** Most answers take one to two seconds. Past this, a second model is likely to be quicker than waiting. */
-const HEDGE_MS = 2500;
+const HEDGE_MS = { people: 2500, background: 4000 };
 
 export function extractJson(text: string): unknown {
   const body = text.replace(/^\s*```(?:json)?|```\s*$/g, '').trim();
@@ -41,26 +59,32 @@ export function createProvider(env: Env): AiProvider | null {
     logger.info('No AI provider configured: using labelled fallbacks');
     return null;
   }
-  const model = env.AI_MODEL ?? DEFAULTS[kind].model;
-  const fallback = env.AI_FALLBACK_MODEL ?? DEFAULTS[kind].fallback;
+  const chosen = [env.AI_MODEL, ...(env.AI_FALLBACK_MODEL?.split(',').map((m) => m.trim()) ?? [])].filter((m): m is string => !!m);
+  const known = DEFAULTS[kind].models;
+  // Naming a model replaces the main one; naming fallbacks replaces the rest.
+  const wanted: ModelInfo[] = [
+    ...chosen.map((name, i) => ({ name, tier: i < 2 ? 0 : 1 })),
+    ...(env.AI_FALLBACK_MODEL ? [] : known.slice(env.AI_MODEL ? 1 : 0)),
+    ...(env.AI_FALLBACK_MODEL && !env.AI_MODEL ? known.slice(0, 1) : []),
+  ];
   const base = (env.AI_BASE_URL ?? DEFAULTS[kind].base).replace(/\/$/, '');
   const limit = env.AI_REQUESTS_PER_MINUTE;
   /** Background work has its own cap, so it can neither crowd out people nor be starved by them. */
-  const backgroundLimit = Math.max(1, Math.floor(limit * 0.6));
+  const backgroundLimit = Math.max(1, Math.floor(limit * 0.7));
   const call = kind === 'gemini' ? gemini : openai;
 
   /** Providers count requests per model, so each model has its own budget and its own circuit breaker. */
-  interface Model { name: string; calls: { at: number; background: boolean }[]; failures: number; pausedUntil: number }
-  const models: Model[] = [...new Set([model, fallback])].filter((m) => m !== undefined).map((name) => ({ name, calls: [], failures: 0, pausedUntil: 0 }));
+  interface Model extends ModelInfo { calls: { at: number; background: boolean }[]; failures: number; pausedUntil: number }
+  const models: Model[] = wanted.filter((m, i) => wanted.findIndex((x) => x.name === m.name) === i).map((m) => ({ ...m, calls: [], failures: 0, pausedUntil: 0 }));
   const isPaused = (m: Model) => Date.now() < m.pausedUntil;
   const usable = (m: Model, background: boolean) => {
     const cutoff = Date.now() - 60_000;
     m.calls = m.calls.filter((c) => c.at > cutoff);
-    return !isPaused(m) && m.calls.length < limit && (!background || m.calls.filter((c) => c.background).length < backgroundLimit);
+    return !isPaused(m) && !(background && m.peopleOnly) && m.calls.length < limit && (!background || m.calls.filter((c) => c.background).length < backgroundLimit);
   };
-  /** The least used model that may be called now. Ties go to the main one. */
-  const pick = (background: boolean, except?: Model) =>
-    models.filter((m) => m !== except && usable(m, background)).sort((a, b) => a.calls.length - b.calls.length)[0];
+  /** The least used model of the first tier that may be called now. Ties go to the main one. */
+  const pick = (background: boolean, tried: Model[] = []) =>
+    models.filter((m) => !tried.includes(m) && usable(m, background)).sort((a, b) => a.tier - b.tier || a.calls.length - b.calls.length)[0];
 
   async function use(m: Model, req: CompletionRequest) {
     m.calls.push({ at: Date.now(), background: !!req.background });
@@ -74,7 +98,7 @@ export function createProvider(env: Env): AiProvider | null {
       const rateLimited = status === 429;
       if (rateLimited || ++m.failures >= MAX_FAILURES) {
         m.failures = 0;
-        const pauseMs = rateLimited && retryAfterMs ? Math.min(Math.max(retryAfterMs, 1000), 10 * COOL_DOWN_MS) : COOL_DOWN_MS;
+        const pauseMs = rateLimited && retryAfterMs ? Math.min(Math.max(retryAfterMs, 1000), 10 * COOL_DOWN_MS) : status === 503 ? BUSY_MS : COOL_DOWN_MS;
         m.pausedUntil = Date.now() + pauseMs;
         logger.warn({ model: m.name, pauseMs, rateLimited }, 'AI model paused');
       }
@@ -84,32 +108,34 @@ export function createProvider(env: Env): AiProvider | null {
 
   logger.info({ provider: kind, models: models.map((m) => m.name) }, 'AI provider configured');
   return {
-    get paused() { return models.every(isPaused); },
+    get paused() { return models.filter((m) => !m.peopleOnly).every((m) => m.pausedUntil - Date.now() > COOL_DOWN_MS); },
     get available() { return !!pick(false); },
     get availableInBackground() { return !!pick(true); },
-    /** Asks one model, and a second if the first fails or is slow. The first good answer wins. */
+    /** Asks one model, then others if it fails or is slow. The first good answer wins. */
     async complete(req) {
-      const first = pick(!!req.background);
+      const background = !!req.background;
+      const first = pick(background);
       if (!first) throw new Error('AI request budget is spent for now');
       let hedge: NodeJS.Timeout | undefined;
       return new Promise<string>((resolve, reject) => {
+        const tried: Model[] = [];
         let open = 0;
-        let second: Model | undefined;
         const run = (m: Model) => {
+          tried.push(m);
           open++;
           use(m, req).then(resolve, (err) => {
             open--;
             if (err instanceof AiBlockedError) return reject(err);
-            if (!startSecond() && open === 0) reject(err);
+            if (!next() && open === 0) reject(err);
           });
         };
-        const startSecond = () => {
-          if (second) return false;
-          second = pick(!!req.background, first);
-          if (second) run(second);
-          return !!second;
+        const next = () => {
+          const m = tried.length < MAX_ATTEMPTS ? pick(background, tried) : undefined;
+          if (m) run(m);
+          return !!m;
         };
-        hedge = setTimeout(startSecond, HEDGE_MS);
+        // Only one extra call for slowness: the rest are for failures.
+        hedge = setTimeout(() => { if (tried.length === 1) next(); }, background ? HEDGE_MS.background : HEDGE_MS.people);
         run(first);
       }).finally(() => clearTimeout(hedge));
     },
@@ -141,18 +167,22 @@ async function gemini(base: string, model: string, key: string, r: CompletionReq
   const data = await post(`${base}/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key }, {
     systemInstruction: { parts: [{ text: r.system }] },
     contents: [{ role: 'user', parts: [{ text: r.user }] }],
-    generationConfig: { temperature: 0.7, maxOutputTokens: 2048, responseMimeType: 'application/json' },
+    generationConfig: {
+      temperature: r.temperature ?? 0.7, maxOutputTokens: 4096, responseMimeType: 'application/json',
+      // These models otherwise think first, which takes far longer than a ball.
+      ...(/^(gemma-4|gemini-3-flash)/.test(model) && { thinkingConfig: { thinkingLevel: 'minimal' } }),
+    },
   }, r.timeoutMs);
   const candidate = data.candidates?.[0];
   if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') throw new AiBlockedError('Content blocked by provider');
-  const text = candidate?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('');
+  const text = candidate?.content?.parts?.filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text ?? '').join('');
   if (!text) throw new Error('AI provider returned no text');
   return text as string;
 }
 
 async function openai(base: string, model: string, key: string, r: CompletionRequest) {
   const data = await post(`${base}/chat/completions`, { authorization: `Bearer ${key}` }, {
-    model, response_format: { type: 'json_object' },
+    model, ...(r.temperature !== undefined && { temperature: r.temperature }), response_format: { type: 'json_object' },
     messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.user }],
   }, r.timeoutMs);
   const choice = data.choices?.[0];

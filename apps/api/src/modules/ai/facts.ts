@@ -32,6 +32,9 @@ export function matchFacts(match: MatchDto, balls: BallDto[]) {
         name: b.name, overs: formatOvers(b.legalBalls), maidens: b.maidens, runs: b.runs, wickets: b.wickets, economy: r2(economy(b)),
       })),
       overs_summary: c.overs, lastWicket: c.fallOfWickets.at(-1) ?? null,
+      wicketsFallen: c.fallOfWickets.map((w) => ({
+        batter: w.batter, score: `${w.runs}/${w.wicket}`, overs: formatOvers(w.legalBalls), how: c.batting.find((b) => b.name === w.batter)?.dismissal ?? null,
+      })),
     };
   });
   const card = currentCard(match.state);

@@ -68,7 +68,7 @@ export class BallService {
       // Only committed balls are ever announced.
       for (const e of out.events) this.ctx.bus.publish(e);
       const event = out.events[0] as BallEvent;
-      this.ctx.commentary.enqueue(event.ball);
+      this.ctx.commentary.enqueue(event.ball, event.match);
       if (out.inningsCompleted) this.ctx.summaries.generate(event.match!, out.inningsCompleted);
       if (out.newCycle) this.prune(matchId, event.ball.cycle);
       return event;

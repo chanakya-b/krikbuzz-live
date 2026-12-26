@@ -88,6 +88,8 @@ export class StubAi {
   status = 200;
   /** Models that always answer 503, as an overloaded provider does. */
   busy = new Set<string>();
+  /** Models whose daily quota is used up. */
+  spent = new Set<string>();
   /** Models that take six seconds. */
   slow = new Set<string>();
   models: string[] = [];
@@ -104,6 +106,7 @@ export class StubAi {
       this.calls.push({ system, user });
       if (this.slow.has(model)) await new Promise((r) => setTimeout(r, 6000));
       if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
+      if (this.spent.has(model)) return void res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '50000' }).end('{}');
       res.writeHead(this.busy.has(model) ? 503 : this.status, { 'content-type': 'application/json', ...this.headers });
       const out = this.handler(system, user);
       res.end(JSON.stringify({ choices: [{ message: { content: typeof out === 'string' ? out : JSON.stringify(out) } }] }));

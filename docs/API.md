@@ -69,6 +69,8 @@ Errors always look like this, with `fields` present for validation errors:
 { "type": "ball", "seq": 106, "matchId": "demo", "ball": { "innings": 1, "overNumber": 5, "ballNumber": 3, "batter": "...", "bowler": "...", "batterRuns": 4, "totalRuns": 4, "isWicket": false } }
 ```
 
+The client may send `{"type":"away"}` when its page is hidden and `{"type":"back"}` when it returns. This affects only whether AI commentary is written.
+
 The stream is for the live match, so subscribe with `matchId=demo`. It carries on across matches.
 
 Close codes: `4400` invalid parameters, `4404` unknown match, `1012` server restarting (reconnect).

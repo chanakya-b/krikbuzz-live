@@ -51,6 +51,7 @@ class LiveConnection {
     window.addEventListener('online', this.wake);
     window.addEventListener('offline', this.lost);
     document.addEventListener('visibilitychange', this.wake);
+    document.addEventListener('visibilitychange', this.tellServer);
     void this.load();
   }
 
@@ -80,7 +81,7 @@ class LiveConnection {
   private open() {
     clearTimeout(this.retry);
     this.drop();
-    const ws = new WebSocket(`${WS_URL}/ws?matchId=${encodeURIComponent(this.id)}&since=${this.lastSeq}`);
+    const ws = new WebSocket(`${WS_URL}/ws?matchId=${encodeURIComponent(this.id)}&since=${this.lastSeq}${document.hidden ? '&away=1' : ''}`);
     this.ws = ws;
     this.expect(CONNECT_MS);
     ws.onmessage = (m) => {
@@ -121,6 +122,11 @@ class LiveConnection {
     set({ status: 'reconnecting' });
     clearTimeout(this.retry);
     this.retry = setTimeout(() => this.open(), this.backoff());
+  };
+
+  /** The daily AI allowance is not spent on commentary nobody can see. */
+  private tellServer = () => {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(document.hidden ? '{"type":"away"}' : '{"type":"back"}');
   };
 
   /** Back online, or back on this tab: do not sit out the rest of a backoff. */
@@ -228,6 +234,7 @@ class LiveConnection {
     window.removeEventListener('online', this.wake);
     window.removeEventListener('offline', this.lost);
     document.removeEventListener('visibilitychange', this.wake);
+    document.removeEventListener('visibilitychange', this.tellServer);
     this.drop();
   }
 }

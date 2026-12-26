@@ -55,10 +55,10 @@ To use your own PostgreSQL, set `DATABASE_URL` in `.env` and skip `pnpm db:start
 |---|---|
 | `AI_PROVIDER` | `gemini`, or `openai` for any OpenAI-compatible API |
 | `AI_API_KEY` | Your key. Never commit it |
-| `AI_MODEL`, `AI_FALLBACK_MODEL` | Optional. Gemini defaults to `gemini-3.1-flash-lite`, then `gemini-flash-lite-latest` |
+| `AI_MODEL`, `AI_FALLBACK_MODEL` | Optional; fallbacks are separated by commas. Gemini defaults to two Flash-Lite models, then Gemma 4, then Gemini 3 Flash for questions and chat only |
 | `AI_BASE_URL` | For OpenAI-compatible providers |
 | `AI_REQUESTS_PER_MINUTE` | Budget for each model, default 14. Gemini's free tier allows 15 |
-| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget, default one call every 4 s and 800 a day |
+| `AI_MIN_INTERVAL_MS`, `AI_HOURLY_LIMIT` | Commentary budget, default one call every 5 s and 200 an hour |
 | `COMMENTARY_FALLBACK_MS` | How long a ball waits for its AI line before a template line stands in, default 4000 |
 | `SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS` | Pause before the next ball, and after a wicket. Default 2500, at most 2900 |
 

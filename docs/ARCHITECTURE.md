@@ -65,16 +65,26 @@ Submitting takes a shared lock on the same match row, so a prediction is either 
 
 | Use | With a provider | Without one, or on failure |
 |---|---|---|
-| Commentary | One call every 4 s for the balls bowled since the last, with calls allowed to overlap. Lines that contradict the ball or contain unknown figures are replaced | Templates built from the ball record |
+| Commentary | One call every 5 s, normally for two balls, with calls allowed to overlap. Lines that contradict the ball or contain unknown figures are refused and get one more try | Templates built from the ball record |
 | Moderation | Rules first, then the model | Rules first, then a stricter set |
-| Ask the Match | The model receives a fact sheet, not database access. Answers with figures missing from the sheet are discarded | Recognised questions are answered directly from the same facts |
+| Ask the Match | Rankings, single overs and single wickets are worked out from the scorecard, and the model may only reword them. For the rest it receives a fact sheet, not database access, and answers with unknown figures are discarded | The same exact answers, and lookups for questions they fully understand |
 | Innings summary | Overview and three highlights, with the same figure check | Built from the scorecard |
 
 The figure check catches invented numbers, not every possible false statement. Commentary that mentions a shot, field position or milestone is also replaced, because none of those are recorded.
 
-**Commentary timing.** Each ball has its own entry and its own deadline, so a stuck call holds up nothing else. If AI has not answered within 4 s, the ball gets a template line marked Auto; if the AI line then arrives, it replaces the template in the database and on every screen. A template never replaces an AI line, and a ball is never sent to the model twice. Shutting down gives any remaining balls a template line.
+**Asking the right question.** A keyword lookup once answered "fifth top scorer" with the top scorer. Now a rank that does not exist is reported as such ("Only 4 batters have batted so far"). If the model says the data cannot answer, that is final. A lookup refuses any question containing a word it cannot act on.
 
-**Staying inside a free tier.** Gemini allows 15 requests a minute for each model. The server spreads calls over two models and counts 14 a minute for each. Background work may use at most 60% of that, so commentary cannot crowd out moderation and questions, or be starved by them. If a model fails, or has not answered in 2.5 s, the other is asked too and the first good answer wins. A model that refuses is rested for as long as it asks. Commentary calls stop when nobody is connected, and after 800 a day (`AI_DAILY_LIMIT`), which is about an hour of watched play.
+**Commentary timing.** Each ball has its own entry and its own deadline, so a stuck call holds up nothing else. If AI has not answered within 4 s, the ball gets a template line marked Auto; if the AI line then arrives, it replaces the template in the database and on every screen. A template never replaces an AI line. Shutting down gives any remaining balls a template line.
+
+**Commentary variety.** Each ball is sent with a style, the batter's and bowler's figures, the over so far and the chase, along with the last eight AI lines, which the model must not echo.
+
+**Staying inside a free tier.** Google allows each main model 15 requests a minute and 500 a day (seen in its own refusals on 26 December 2026).
+
+- *Per minute:* the server counts 14 for each model, and background work may use at most 70% of that, so commentary cannot crowd out moderation and questions.
+- *Per hour:* commentary has an allowance of 200 calls that refills evenly and can be saved up for an hour. With plenty left, calls go out every 5 s. As it runs low they spread out, to one every 18 s, and each covers more balls. A new visitor therefore finds AI commentary at any hour, instead of a day's quota spent in one.
+- *Nobody looking:* no commentary calls are made when nobody is connected, or when every fan's page is in a hidden tab.
+- *Several models:* each has its own quota. When the main two are spent the next takes over, and a small one is kept for questions and moderation.
+- *Failures:* if a model fails, or is slow, another is asked and the first good answer wins. A model that refuses is rested for as long as it asks, up to 10 minutes at a time.
 
 ## Web app
 

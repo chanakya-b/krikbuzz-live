@@ -13,6 +13,8 @@ interface Client {
   replaying: boolean;
   buffer: ServerEvent[];
   alive: boolean;
+  /** The page is in a background tab or behind a locked screen, so AI commentary would go unread. */
+  away: boolean;
 }
 
 const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
@@ -53,9 +55,9 @@ export class WebSocketHub {
     for (const t of this.timers) t.unref();
   }
 
-  viewers(matchId?: string) {
-    if (matchId) return this.rooms.get(matchId)?.size ?? 0;
-    return [...this.rooms.values()].reduce((n, r) => n + r.size, 0);
+  /** Connected fans who have the page in view. */
+  viewers() {
+    return [...this.rooms.values()].reduce((n, r) => n + [...r].filter((c) => !c.away).length, 0);
   }
 
   private async accept(ws: WebSocket, params: URLSearchParams) {
@@ -66,7 +68,7 @@ export class WebSocketHub {
     if (rawSince !== null && !/^\d{1,9}$/.test(rawSince)) return ws.close(4400, 'since must be a non-negative integer');
 
     // Register before reading history: from here on, nothing can be missed.
-    const client: Client = { ws, matchId, lastSeq: 0, replaying: true, buffer: [], alive: true };
+    const client: Client = { ws, matchId, lastSeq: 0, replaying: true, buffer: [], alive: true, away: params.get('away') === '1' };
     const room = this.rooms.get(matchId) ?? new Set();
     this.rooms.set(matchId, room.add(client));
     ws.on('close', () => {
@@ -77,7 +79,10 @@ export class WebSocketHub {
     ws.on('pong', () => { client.alive = true; });
     ws.on('message', (data) => {
       client.alive = true;
-      if (String(data).includes('"ping"')) this.send(client, { type: 'pong' });
+      const text = String(data);
+      if (text.includes('"ping"')) this.send(client, { type: 'pong' });
+      else if (text.includes('"away"')) client.away = true;
+      else if (text.includes('"back"')) client.away = false;
     });
 
     const match = await this.ctx.prisma.match.findUnique({ where: { id: matchId }, select: { lastSeq: true } });

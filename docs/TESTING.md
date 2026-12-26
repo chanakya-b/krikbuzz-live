@@ -5,7 +5,7 @@ Results from 26 December 2026 on an Apple silicon Mac with a local PostgreSQL 17
 | Suite | Command | Result |
 |---|---|---|
 | Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
-| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 82 tests: 81 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
+| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 90 tests: 89 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
 | Browser journeys, layout, accessibility | `pnpm test:e2e` | 28 tests, all passed |
 | Types | `pnpm typecheck` | Clean |
 
@@ -39,15 +39,17 @@ Checked on 25 December 2026 with a free-tier Gemini key.
 
 `pnpm --filter @krikbuzz/api ai:check` made 16 calls with no failures (median 1 s, before the current model order was chosen). Moderation judged all 5 samples correctly, including subtle abuse and a message telling it to approve itself. Ask the Match gave grounded answers, declined two questions the data cannot answer, and ignored an instruction to report a false score. The innings summary was correct.
 
-The running app was watched for 100 s on 26 December, while Google was slow (identical requests took between 2 and more than 15 s):
+The running app was watched on the evening of 26 December, with the daily quota of both main models already spent, so commentary had only Gemma 4, which refused 18 calls as overloaded:
 
 | Measure | Result |
 |---|---|
 | Every ball has a line | Always within 4.0 s |
-| Lines finally written by AI | 32 of 39; the rest used templates |
-| Questions answered by AI | 6 of 6 |
+| Lines written by AI at the end of 90 s | 28 of 35. The other 7 were the newest balls, still waiting for their AI line |
+| Questions answered by AI | 5 of 5 |
 
-These results depend on Google's load at the time. The newest model returned 503 in several earlier calls, which is why there is a fallback model.
+Earlier the same day the main models wrote 252 of 359 lines (70%) on the live site, before lost lines were retried.
+
+Forty-three questions about ranks, overs and wickets were checked against a live scorecard. The wrong answers found this way are now tests.
 
 ## Live deployment
 
@@ -68,7 +70,8 @@ Checked on 25 December 2026 from India, before the changes of 26 December.
 - **Predictions:** late, duplicate, ten simultaneous submissions, submissions racing the first ball, all scores, void overs, no double settlement, ties.
 - **Matches:** separate chat, leaderboard, predictions, balls and summaries; results kept; a message caught in moderation as the match changes; abandoned matches; restarts; no double settlement.
 - **Timing:** a ball at least every 3 s, normal and wicket pauses, across a restart and with two servers; never early; broadcast at once.
-- **Commentary:** template at the deadline then replaced by AI, a stuck call not holding up others, no repeated calls.
+- **Ask the Match:** every kind of rank including ones that do not exist, single overs and wickets, refusals instead of answers to another question, and reworded answers that change a name or figure.
+- **Commentary:** a second try for refused lines, the hourly allowance, hidden pages, moving on from a spent model, template at the deadline then replaced by AI, a stuck call not holding up others, no repeated calls.
 - **Browser:** network loss and automatic recovery with every ball listed once, a sleeping server, and the full change from one match to the next.
 - **Chat and AI:** rolling limit, 422 with nothing stored, disguised abuse, harmless cricket talk, slow, failing and dishonest model responses.
 - **Browser:** full journeys, dropped socket, unreachable API, keyboard use, 320, 375, 390, 430, 768, 1024 and 1440 px, WCAG A and AA checks in both themes.
