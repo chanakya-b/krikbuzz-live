@@ -194,3 +194,26 @@ test('the match can be followed with a keyboard alone', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('columnheader', { name: 'Batter' })).toBeVisible();
 });
+
+test('a tab left hidden disconnects after ten minutes, and catches up when it is looked at again', async ({ page }) => {
+  await page.clock.install();
+  let open = 0;
+  page.on('websocket', (ws) => { if (!ws.url().includes('/ws?')) return; open++; ws.on('close', () => { open--; }); });
+  await page.goto('/match/demo?tab=commentary');
+  await expect(page.getByText('Live', { exact: true }).first()).toBeVisible();
+  const setHidden = (hidden: boolean) => page.evaluate((h) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await setHidden(true);
+  await page.waitForTimeout(2500);
+  expect(open).toBe(1); // a short look away changes nothing
+  await page.clock.fastForward(10 * 60_000);
+  await expect.poll(() => open).toBe(0);
+  await page.waitForTimeout(3000);
+  expect(open).toBe(0); // and it does not keep trying
+  await setHidden(false);
+  await expect.poll(() => open).toBe(1);
+  await expect(page.getByText('Live', { exact: true }).first()).toBeVisible();
+});

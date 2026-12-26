@@ -1,16 +1,6 @@
 import type { MatchFacts } from './facts';
-
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh'];
-const COUNTS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
-const ORDINAL = `(?:${ORDINALS.join('|')}|\\d{1,2}(?:st|nd|rd|th))`;
-const COUNT = `(?:${COUNTS.join('|')}|\\d{1,2})`;
-const toNumber = (w: string) => { const i = ORDINALS.indexOf(w); const c = COUNTS.indexOf(w); return i >= 0 ? i + 1 : c >= 0 ? c + 1 : parseInt(w, 10); };
-const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-const nth = (k: number) => ORDINALS[k - 1] ?? `${k}th`;
-
-export const normalise = (question: string) =>
-  question.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9.\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+import { duckAnswer, lineupAnswer, partnershipAnswer } from './lineup';
+import { COUNT, list, n, normalise, nth, ORDINAL, toNumber } from './words';
 
 type Innings = MatchFacts['innings'][number];
 type Batter = Innings['batting'][number];
@@ -29,8 +19,12 @@ const BOWLING: Record<string, Metric<Bowler>> = {
   economy: { value: (b) => -b.economy, show: (b) => `an economy of ${b.economy.toFixed(2)} (${n(b.runs, 'run')} in ${b.overs} overs)`, noun: 'bowler', top: 'most economical', bottom: 'most expensive' },
 };
 
+const describeOver = (i: Innings, o: Innings['overs_summary'][number]) => `Over ${o.over} of the ${i.team} innings, bowled by ${o.bowler}, went for ${n(o.runs, 'run')} with ${n(o.wickets, 'wicket')}`;
+const describeWicket = (i: Innings, w: Innings['wicketsFallen'][number]) => `${w.batter} was the ${nth(i.wicketsFallen.indexOf(w) + 1)} ${i.team} wicket to fall, at ${w.score} after ${w.overs} overs${w.how ? `: ${w.how}` : ''}.`;
+
 /**
- * Questions with one exact answer that is easy to get subtly wrong: any rank, best or worst, a given over or wicket.
+ * Questions with one exact answer that is easy to get subtly wrong: any rank, best or worst,
+ * a given over or wicket, who is yet to bat, and partnerships.
  * Worked out from the scorecard. Returns null when the question is not of this kind.
  */
 export function exactAnswer(question: string, f: MatchFacts): string | null {
@@ -38,20 +32,39 @@ export function exactAnswer(question: string, f: MatchFacts): string | null {
   const full = normalise(question);
   const q = full.replace(/\b(first|second|1st|2nd) innings\b/g, ' ');
   const has = (r: RegExp) => r.test(q);
-  if (has(/\b(will|going to|predict|should|career|record|toss|average|partnership|why|how come|before|after|until|since|between|compare[ds]?|difference)\b/)) return null;
-
   const teamAsked = f.teams.find((t) => t.toLowerCase().split(' ').some((w) => new RegExp(`\\b${w}\\b`).test(q)));
   const inningsAsked = /\b(first|1st) innings\b/.test(full) ? 1 : /\b(second|2nd) innings\b/.test(full) ? 2 : null;
   if (inningsAsked === 2 && f.innings.length < 2) return 'The second innings has not started yet.';
   const current = f.innings[f.currentInnings - 1]!;
   const one = inningsAsked ? f.innings[inningsAsked - 1]! : teamAsked ? f.innings.find((i) => i.team === teamAsked) : undefined;
 
+  if (has(/\b(predict|should|career|record|toss|average|why|how come|win|won)\b/)) return null;
+  // The batting order is fixed, so "who will bat next" is a fact rather than a forecast.
+  const lineup = lineupAnswer(q, f, one, teamAsked);
+  if (lineup) return lineup;
+  if (has(/\b(will|going to)\b/)) return null;
+  const pair = partnershipAnswer(q, f, one, teamAsked) ?? duckAnswer(q, f, one, teamAsked);
+  if (pair) return pair;
+  const back = q.match(new RegExp(`\\b(?:(${ORDINAL}) (?:last|latest)|penultimate) (over|wicket)\\b`))
+    ?? q.match(/\b()(over|wicket) before (?:the )?(?:last|previous|latest)(?: one| over| wicket)?$/);
+  if (back) {
+    const i = one ?? current;
+    const k = back[1] ? toNumber(back[1]) : 2;
+    if (back[2] === 'over') {
+      const o = i.overs_summary.at(-k);
+      return o ? `${describeOver(i, o)}.` : `${i.team} have completed only ${n(i.overs_summary.length, 'over')} so far.`;
+    }
+    const w = i.wicketsFallen.at(-k);
+    return w ? describeWicket(i, w) : `${i.team} have lost ${i.wickets ? `only ${n(i.wickets, 'wicket')}` : 'no wickets'} so far.`;
+  }
+  if (has(/\b(partnerships?|stands?|ducks?|before|after|until|since|between|compare[ds]?|difference)\b/)) return null;
+
   const wicket = q.match(new RegExp(`\\b(${ORDINAL}) (?:wicket|batter out|batsman out|dismissal)\\b`));
   if (wicket && !has(/\bmost\b/)) {
     const i = one ?? current;
     const k = toNumber(wicket[1]!);
     const w = i.wicketsFallen[k - 1];
-    return w ? `${w.batter} was the ${nth(k)} ${i.team} wicket to fall, at ${w.score} after ${w.overs} overs${w.how ? `: ${w.how}` : ''}.`
+    return w ? describeWicket(i, w)
       : `${i.team} have lost ${i.wickets ? `only ${n(i.wickets, 'wicket')}` : 'no wickets'} so far.`;
   }
 
@@ -65,18 +78,17 @@ export function exactAnswer(question: string, f: MatchFacts): string | null {
     return `The last ${k} completed overs of the ${i.team} innings went for ${n(sum('runs'), 'run')} and ${n(sum('wickets'), 'wicket')}.`;
   }
 
-  const describe = (i: Innings, o: Innings['overs_summary'][number]) => `Over ${o.over} of the ${i.team} innings, bowled by ${o.bowler}, went for ${n(o.runs, 'run')} with ${n(o.wickets, 'wicket')}`;
   const over = q.match(/\bover (?:number |no\.? ?)?(\d{1,2})\b(?!\.)/) ?? q.match(new RegExp(`\\b(${ORDINAL}) over\\b`));
   if (over && !has(/\b(most|best|worst|expensive|highest|lowest|last|after|before|until|since)\b/)) {
     const i = one ?? current;
     const k = toNumber(over[1]!);
     const o = i.overs_summary.find((x) => x.over === k);
-    if (o) return `${describe(i, o)}.`;
+    if (o) return `${describeOver(i, o)}.`;
     if (k > 20 || k < 1) return 'Each innings has 20 overs.';
     return !i.completed && k === i.overs_summary.length + 1 ? `Over ${k} of the ${i.team} innings has not finished yet.` : `Over ${k} was not bowled in the ${i.team} innings${i.completed ? '' : ' yet'}.`;
   }
 
-  const rankWord = q.replace(/\b(second|2nd|third|3rd) (last|latest)\b/g, ' ').match(new RegExp(`\\b(${ORDINAL})\\b`))?.[1];
+  const rankWord = q.match(new RegExp(`\\b(${ORDINAL})\\b`))?.[1];
   const best = has(/\b(top|highest|most|best|leading|biggest|maximum|economical|cheapest)\b/);
   const low = has(/\b(lowest|least|fewest|worst|poorest|slowest|minimum)\b/);
   const costly = has(/\b(most expensive|expensive|costliest)\b/);
@@ -92,7 +104,7 @@ export function exactAnswer(question: string, f: MatchFacts): string | null {
     const hit = all[rank - 1];
     if (!hit) return `Only ${n(all.length, 'over')} ${all.length === 1 ? 'has' : 'have'} been completed so far.`;
     const level = all.filter((x) => x.o.runs === hit.o.runs).length - 1;
-    return `${describe(hit.i, hit.o)}${level ? `, level with ${n(level, 'other over')}` : ''}.`;
+    return `${describeOver(hit.i, hit.o)}${level ? `, level with ${n(level, 'other over')}` : ''}.`;
   }
 
   // Two measures in one question, such as "how many fours has the top scorer hit", are left to the model.
@@ -143,4 +155,4 @@ export function exactAnswer(question: string, f: MatchFacts): string | null {
 }
 
 /** Words that change what is being asked. A plain lookup that cannot act on them must not answer. */
-export const NEEDS_MORE_THAN_LOOKUP = new RegExp(`\\b(${ORDINAL}|scorers?|lowest|least|fewest|worst|average|partnerships?|ducks?|percent\\w*|between|before|after|until|since|power ?play|economy|expensive|more than|less than|compare|if|why|how come|fastest|slowest)\\b`);
+export const NEEDS_MORE_THAN_LOOKUP = new RegExp(`\\b(${ORDINAL}|not|hasnt|havent|didnt|isnt|arent|never|without|except|other than|next|yet|captain|keeper|scorers?|lowest|least|fewest|worst|average|partnerships?|ducks?|percent\\w*|between|before|after|until|since|power ?play|economy|expensive|more than|less than|compare|if|why|how come|fastest|slowest)\\b`);

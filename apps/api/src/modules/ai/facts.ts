@@ -1,6 +1,6 @@
 import {
-  currentCard, economy, formatOvers, MAX_LEGAL_BALLS, requiredRunRate, runRate, strikeRate,
-  type BallDto, type InningsCard, type MatchDto,
+  currentCard, economy, formatOvers, MAX_LEGAL_BALLS, MAX_WICKETS, requiredRunRate, runRate, strikeRate,
+  type BallDto, type InningsCard, type MatchDto, type Squads,
 } from '@krikbuzz/shared';
 
 const r2 = (n: number) => Number(n.toFixed(2));
@@ -13,8 +13,29 @@ export function describeBall(b: BallDto): string {
   return parts.join(', ');
 }
 
+/**
+ * Who batted together, and what they added. The batting order and the fall of wickets fix this exactly,
+ * so it also works for finished matches whose balls are no longer kept. Runs include extras, as scorers count them.
+ */
+export function partnerships(c: InningsCard) {
+  let pair = [0, 1];
+  let next = 2;
+  let from = { runs: 0, legalBalls: 0 };
+  const add = (to: { runs: number; legalBalls: number }, unbroken: boolean, wicket: number) => ({
+    wicket, batters: pair.map((i) => c.batting[i]!.name), runs: to.runs - from.runs, legalBalls: to.legalBalls - from.legalBalls, unbroken,
+  });
+  const all = c.fallOfWickets.map((w) => {
+    const p = add(w, false, w.wicket);
+    pair = [...pair.filter((i) => c.batting[i]!.name !== w.batter), next++];
+    from = w;
+    return p;
+  });
+  if (c.wickets < MAX_WICKETS) all.push(add(c, true, c.wickets + 1));
+  return all;
+}
+
 /** Everything Ask the Match may use. Retrieval happens here; the model never touches the database. */
-export function matchFacts(match: MatchDto, balls: BallDto[]) {
+export function matchFacts(match: MatchDto, balls: BallDto[], squads: Squads) {
   const team = (c: InningsCard) => (c.battingSide === 'A' ? match.teamA : match.teamB);
   const innings = match.state.cards.map((c) => {
     const mine = balls.filter((b) => b.innings === c.innings);
@@ -28,6 +49,10 @@ export function matchFacts(match: MatchDto, balls: BallDto[]) {
         name: b.name, runs: b.runs, balls: b.balls, fours: b.fours, sixes: b.sixes, strikeRate: r2(strikeRate(b)),
         status: b.status, dismissal: b.dismissal,
       })),
+      // In batting order. Once the innings is over, these are the players who did not bat.
+      yetToBat: c.batting.filter((b) => b.status === 'yet_to_bat').map((b) => b.name),
+      partnerships: partnerships(c),
+      yetToBowl: c.bowling.filter((b) => b.legalBalls === 0 && b.runs === 0).map((b) => b.name),
       bowling: c.bowling.filter((b) => b.legalBalls > 0 || b.runs > 0).map((b) => ({
         name: b.name, overs: formatOvers(b.legalBalls), maidens: b.maidens, runs: b.runs, wickets: b.wickets, economy: r2(economy(b)),
       })),
@@ -40,13 +65,17 @@ export function matchFacts(match: MatchDto, balls: BallDto[]) {
   const card = currentCard(match.state);
   const rrr = requiredRunRate(card);
   const lastOver = card.overs.at(-1) ?? (card.innings === 2 ? match.state.cards[0]!.overs.at(-1) : undefined);
+  const next = match.state.cards.length < 2 ? squads[card.battingSide === 'A' ? 'B' : 'A'] : null;
   const lastOverInnings = card.overs.length ? card.innings : 1;
   return {
     title: match.title, venue: match.venue, format: match.format, teams: [match.teamA, match.teamB],
     status: match.state.completed ? 'completed' : 'live', result: match.state.result, currentInnings: card.innings,
     battingTeam: team(card), innings,
+    /** The side whose innings has not begun. */
+    waitingToBat: next && { team: next.name, lineUp: next.players },
     atTheCrease: match.state.completed ? null : {
       striker: card.batting[card.striker]!.name, nonStriker: card.batting[card.nonStriker]!.name, bowler: card.bowling[card.bowler]!.name,
+      partnership: partnerships(card).at(-1),
     },
     chase: card.target === null || card.completed ? null : {
       target: card.target, runsNeeded: card.target - card.runs, ballsLeft: MAX_LEGAL_BALLS - card.legalBalls,

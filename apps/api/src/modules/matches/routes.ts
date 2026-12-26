@@ -8,7 +8,7 @@ import { matchFacts } from '../ai/facts';
 import { toSummaryDto } from '../ai/summary';
 import { leaderboard } from '../leaderboard/service';
 import { history, resolveMatch } from './instances';
-import { ballsSince, getMatch, toMatchDto } from './service';
+import { ballsSince, getMatch, squadsFor, toMatchDto } from './service';
 
 export function matchRoutes(ctx: Context) {
   const r = Router();
@@ -58,12 +58,17 @@ export function matchRoutes(ctx: Context) {
     }
     const { match, cycle, view } = await resolveMatch(ctx.prisma, req.params.id);
     const balls = await ballsSince(ctx.prisma, match.id, view.cycleStartSeq - 1, undefined, cycle);
-    res.json(await askMatch(question, matchFacts(view, balls), ctx.ai));
+    res.json(await askMatch(question, matchFacts(view, balls, squadsFor(match)), ctx.ai));
   });
 
   r.post('/:id/simulate', requireAuth(ctx), requireRole('admin'), async (req, res) => {
     const id = String(req.params.id);
     const { action, count, outcome } = parse(simulateSchema, req.body);
+    const limit = await ctx.limiters.simulate.hit(req.user!.id);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limit.retryAfterMs / 1000));
+      throw new HttpError(429, 'RATE_LIMITED', 'Too many simulation commands. Try again in a minute.');
+    }
     await getMatch(ctx.prisma, id);
     ctx.logger.info({ matchId: id, action, count, outcome, admin: req.user!.id }, 'Simulation control');
     const seqs: number[] = [];

@@ -24,7 +24,7 @@ export interface Context {
   summaries: SummaryService;
   hub: WebSocketHub;
   simulator: Simulator;
-  limiters: Record<'chat' | 'ask' | 'login', RateLimiter>;
+  limiters: Record<'chat' | 'ask' | 'login' | 'simulate', RateLimiter>;
 }
 
 export function createContext(env: Env): Context {
@@ -39,6 +39,7 @@ export function createContext(env: Env): Context {
   ctx.hub = new WebSocketHub(ctx);
   const limiter = (name: string, limit: number, ms: number): RateLimiter =>
     ctx.bus.redis ? new RedisRateLimiter(ctx.bus.redis, name, limit, ms) : new MemoryRateLimiter(limit, ms);
-  ctx.limiters = { chat: limiter('chat', 5, 10_000), ask: limiter('ask', 20, 60_000), login: limiter('login', 10, 60_000) };
+  ctx.limiters = { chat: limiter('chat', 5, 10_000), ask: limiter('ask', 20, 60_000), login: limiter('login', 10, 60_000),
+    simulate: limiter('simulate', 60, 60_000) };
   return ctx;
 }

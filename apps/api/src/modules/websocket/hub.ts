@@ -23,7 +23,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class WebSocketHub {
   private rooms = new Map<string, Set<Client>>();
-  private wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  private wss = new WebSocketServer({
+    noServer: true, maxPayload: 1024,
+    // Each ball carries the whole scorecard, nearly the same as the one before it. Keeping the last 16 KB as context
+    // shrinks it about eleven times, which is what lets a free server's 5 GB a month last. Costs about 100 KB a fan.
+    perMessageDeflate: { threshold: 1024, serverMaxWindowBits: 14, clientNoContextTakeover: true, zlibDeflateOptions: { level: 1, memLevel: 6 } },
+  });
   private timers: NodeJS.Timeout[] = [];
   private polling = false;
   private pollCount = 0;
@@ -197,8 +202,10 @@ export class WebSocketHub {
         const live = [...room].filter((c) => !c.replaying);
         if (!live.length) continue;
         const since = Math.min(...live.map((c) => c.lastSeq));
+        const latest = await this.ctx.prisma.match.findUnique({ where: { id: matchId }, select: { lastSeq: true } });
+        if (!latest || latest.lastSeq <= since) continue;
         const match = await this.ctx.prisma.match.findUnique({ where: { id: matchId } });
-        if (!match || match.lastSeq <= since) continue;
+        if (!match) continue;
         for (const ball of await ballsSince(this.ctx.prisma, matchId, since, REPLAY_PAGE)) {
           this.dispatch({
             type: 'ball', seq: ball.seq, matchId, ball, ...(ball.seq === match.lastSeq && { match: toMatchDto(match) }),

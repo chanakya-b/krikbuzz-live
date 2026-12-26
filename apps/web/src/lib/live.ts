@@ -30,6 +30,8 @@ const PING_MS = 5000;
 const PONG_MS = 4000;
 const CONNECT_MS = 15_000;
 const MAX_BACKOFF_MS = 8000;
+/** A forgotten background tab would keep a free server awake, and use up its monthly allowance, for nobody. */
+const PARK_MS = 10 * 60_000;
 
 /** An AI line replaces a template line, never the other way round. */
 const better = (now: CommentaryDto | null, next: CommentaryDto | null) => (!next || (now?.source === 'ai' && next.source !== 'ai') ? now : next);
@@ -43,6 +45,8 @@ class LiveConnection {
   private probe: ReturnType<typeof setTimeout> | undefined;
   /** Newest ball announced by the server, which may be ahead of what has been applied. */
   private announced = 0;
+  private park: ReturnType<typeof setTimeout> | undefined;
+  private parked = false;
   private closed = false;
   private recovering = false;
 
@@ -52,6 +56,8 @@ class LiveConnection {
     window.addEventListener('offline', this.lost);
     document.addEventListener('visibilitychange', this.wake);
     document.addEventListener('visibilitychange', this.tellServer);
+    document.addEventListener('visibilitychange', this.watchHidden);
+    this.watchHidden();
     void this.load();
   }
 
@@ -117,7 +123,7 @@ class LiveConnection {
 
   /** The score stays on screen, `lastSeq` is kept, and reconnecting starts by itself. */
   private lost = () => {
-    if (this.closed || !get().match) return;
+    if (this.closed || this.parked || !get().match) return;
     this.drop();
     set({ status: 'reconnecting' });
     clearTimeout(this.retry);
@@ -129,9 +135,22 @@ class LiveConnection {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(document.hidden ? '{"type":"away"}' : '{"type":"back"}');
   };
 
+  /** Disconnects after ten minutes out of sight. Coming back reconnects from the last ball, so nothing is missed. */
+  private watchHidden = () => {
+    clearTimeout(this.park);
+    if (!document.hidden) return;
+    this.park = setTimeout(() => {
+      this.parked = true;
+      clearTimeout(this.retry);
+      this.drop();
+      set({ status: 'reconnecting' });
+    }, PARK_MS);
+  };
+
   /** Back online, or back on this tab: do not sit out the rest of a backoff. */
   private wake = () => {
     if (this.closed || document.visibilityState !== 'visible') return;
+    this.parked = false;
     if (this.ws?.readyState === WebSocket.OPEN) return this.check();
     if (this.ws?.readyState === WebSocket.CONNECTING) return;
     this.attempts = 0;
@@ -230,11 +249,13 @@ class LiveConnection {
 
   close() {
     this.closed = true;
+    clearTimeout(this.park);
     clearTimeout(this.retry);
     window.removeEventListener('online', this.wake);
     window.removeEventListener('offline', this.lost);
     document.removeEventListener('visibilitychange', this.wake);
     document.removeEventListener('visibilitychange', this.tellServer);
+    document.removeEventListener('visibilitychange', this.watchHidden);
     this.drop();
   }
 }

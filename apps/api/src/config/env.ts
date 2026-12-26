@@ -13,6 +13,8 @@ const schema = z.object({
   FRONTEND_URL: z.string().default('http://localhost:3000'),
   ADMIN_EMAIL: z.preprocess(blank, z.string().optional()),
   ADMIN_PASSWORD: z.preprocess(blank, z.string().min(8).optional()),
+  /** Turns on the two public logins for evaluators. Not a secret: it is printed in the README. */
+  EVALUATOR_PASSWORD: z.preprocess(blank, z.string().min(8).optional()),
   AI_PROVIDER: z.preprocess(blank, z.enum(['gemini', 'openai']).optional()),
   AI_API_KEY: z.preprocess(blank, z.string().optional()),
   AI_MODEL: z.preprocess(blank, z.string().optional()),
@@ -27,6 +29,8 @@ const schema = z.object({
   // The brief requires at least one ball every 3 seconds, so neither pause can be set longer.
   SIMULATOR_NORMAL_DELAY_MS: int(50, 2900, 2500),
   SIMULATOR_WICKET_DELAY_MS: int(50, 2900, 2500),
+  /** The demo must loop for ever, so an admin's stop is only a pause. */
+  SIMULATOR_MAX_STOP_MS: int(100, 3_600_000, 120_000),
   RETAIN_CYCLES: int(2, 1000, 100),
 });
 export type Env = z.infer<typeof schema>;

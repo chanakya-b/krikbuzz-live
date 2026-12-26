@@ -1,3 +1,4 @@
+import { WebSocket } from 'ws';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { boot, bowl, bowlN, connect, contiguous, freshDatabase, range, TestClient, until, type Instance } from './helpers';
 
@@ -11,6 +12,23 @@ afterAll(() => i?.stop());
 const lastSeq = async () => (await i.ctx.prisma.match.findUniqueOrThrow({ where: { id: 'demo' } })).lastSeq;
 
 describe('WebSocket delivery', () => {
+  it('compresses for clients that can, and serves the same balls to those that cannot', async () => {
+    const [packed, plain] = await Promise.all([true, false].map((perMessageDeflate) => new Promise<{ ws: WebSocket; seqs: number[]; bytes: () => number }>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${i.port}/ws?matchId=demo`, { perMessageDeflate });
+      const seqs: number[] = [];
+      ws.on('message', (d) => {
+        const e = JSON.parse(String(d));
+        if (e.type === 'ball') seqs.push(e.seq);
+        if (e.type === 'replay_complete') resolve({ ws, seqs, bytes: () => (ws as any)._socket.bytesRead });
+      });
+    })));
+    const from = [packed!.bytes(), plain!.bytes()];
+    const sent = await bowlN(i, 20);
+    await until(() => packed!.seqs.length === 20 && plain!.seqs.length === 20);
+    expect([packed!.seqs, plain!.seqs]).toEqual([sent.map((e) => e.seq), sent.map((e) => e.seq)]);
+    expect((plain!.bytes() - from[1]!) / (packed!.bytes() - from[0]!)).toBeGreaterThan(5);
+    packed!.ws.close(); plain!.ws.close();
+  });
   it('closes bad subscriptions with a clear code', async () => {
     for (const [q, code] of [['', 4400], ['matchId=none', 4404], ['matchId=demo&since=x', 4400], ['matchId=demo&since=-1', 4400]] as const) {
       const c = new TestClient(i.port, q);

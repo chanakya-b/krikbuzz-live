@@ -45,13 +45,14 @@ export function BallChip({ ball, large, fresh }: { ball: BallDto; large?: boolea
 
 export function CommentaryLine({ commentary }: { commentary: CommentaryDto | null }) {
   if (!commentary) return <p className="mt-1 text-sm text-muted">Commentary on its way</p>;
-  const ai = commentary.source === 'ai';
   return (
     <p className="mt-1 animate-arrive text-[15px] leading-snug text-muted">
-      <span title={ai ? 'Written by AI from this ball’s data' : 'Written from a template because an AI line was not ready'}
-        className={cx('mr-1.5 inline-flex items-center gap-1 rounded-md px-1.5 align-[1px] text-xs font-semibold', ai ? 'bg-accent text-on-accent' : 'bg-raised text-muted')}>
-        {ai && <Sparkles className="size-3" aria-hidden />}{ai ? 'AI' : 'Auto'}
-      </span>
+      {/* Only lines the model wrote carry the badge. Template lines go without, and are never passed off as AI. */}
+      {commentary.source === 'ai' && (
+        <span title="Written by AI from this ball’s data" className="mr-1.5 inline-flex items-center gap-1 rounded-md bg-accent px-1.5 align-[1px] text-xs font-semibold text-on-accent">
+          <Sparkles className="size-3" aria-hidden />AI
+        </span>
+      )}
       {commentary.text}
     </p>
   );

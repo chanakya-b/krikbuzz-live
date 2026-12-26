@@ -50,6 +50,22 @@ describe('authentication', () => {
   });
 });
 
+describe('evaluator logins', () => {
+  const login = (x: Instance, email: string, password: string) => api(x).post('/api/auth/login').send({ email, password });
+  it('exist only when a password is set, with one fan and one admin', async () => {
+    expect((await login(i, 'admin.test@krikbuzz.test', 'public-password')).status).toBe(401);
+    const x = await boot(freshDatabase('eval'), { EVALUATOR_PASSWORD: 'public-password' });
+    const roles = [];
+    for (const who of ['fan', 'admin']) {
+      const r = await login(x, `${who}.test@krikbuzz.test`, 'public-password');
+      const sim = await api(x).post(`${M}/simulate`).set({ Authorization: `Bearer ${r.body.token}` }).send({});
+      roles.push([r.status, r.body.user.role, sim.status]);
+    }
+    expect(roles).toEqual([[200, 'fan', 403], [200, 'admin', 200]]);
+    await x.stop();
+  });
+});
+
 describe('authorisation', () => {
   const simulate = (h: Record<string, string>) => api(i).post(`${M}/simulate`).set(h).send({ action: 'ball' });
   it('rejects missing, malformed, forged, unsigned and expired tokens', async () => {

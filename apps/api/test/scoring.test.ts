@@ -82,6 +82,18 @@ describe('simulator', () => {
     // A second simulator, or an overlap, would show up as a gap shorter than the configured pause.
     gaps.forEach((g, k) => expect(g).toBeGreaterThanOrEqual(run[k]!.isWicket ? 250 : 100));
   });
+  it('treats an admin stop as a pause, so the demo loops for ever', async () => {
+    const x = await boot(freshDatabase('resume'), { SIMULATOR_MAX_STOP_MS: '1500' }, { simulate: true });
+    const row = () => x.ctx.prisma.match.findUniqueOrThrow({ where: { id: 'demo' } });
+    await until(async () => (await row()).lastSeq >= 2);
+    await x.ctx.prisma.match.update({ where: { id: 'demo' }, data: { simulator: 'stopped' } });
+    const { lastSeq } = await row();
+    await new Promise((r) => setTimeout(r, 900));
+    expect((await row()).lastSeq).toBe(lastSeq);
+    await until(async () => (await row()).lastSeq > lastSeq + 1);
+    expect((await row()).simulator).toBe('running');
+    await x.stop();
+  });
   it('takes over from a crashed process once its lease expires', async () => {
     await i.ctx.prisma.match.update({ where: { id: 'demo' }, data: { simulatorOwner: 'crashed', simulatorLease: new Date(Date.now() + 700), nextBallAt: null } });
     const { lastSeq } = await match();

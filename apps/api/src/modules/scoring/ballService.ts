@@ -81,7 +81,7 @@ export class BallService {
     const due = m.nextBallAt?.getTime() ?? 0;
     if (opts.owner) {
       const refuse = (state: Tick['state']): Tick => ({ state, nextBallAt: due });
-      if (m.simulator !== 'running') return refuse('stopped');
+      if (m.simulator !== 'running' && now.getTime() - m.updatedAt.getTime() < this.ctx.env.SIMULATOR_MAX_STOP_MS) return refuse('stopped');
       if (m.simulatorOwner !== opts.owner && m.simulatorLease && m.simulatorLease > now) return refuse('not_owner');
       if (due > now.getTime()) return refuse('waiting');
     }
@@ -96,15 +96,17 @@ export class BallService {
     const r = applyDelivery(state, delivery, squads);
     const nextBallAt = this.dueAfter(r.ball.isWicket, now.getTime());
     const ball = await tx.ball.create({ data: { ...r.ball, matchId, seq, timestamp: now } });
-    const updated = await tx.match.update({
-      where: { id: matchId },
+    // The state was just written, so reading it back would only use up the database's transfer allowance.
+    const saved = await tx.match.update({
+      where: { id: matchId }, omit: { state: true },
       data: {
-        ...(opts.owner && { simulatorOwner: opts.owner, simulatorLease: new Date(nextBallAt + LEASE_GRACE_MS) }),
+        ...(opts.owner && { simulator: 'running', simulatorOwner: opts.owner, simulatorLease: new Date(nextBallAt + LEASE_GRACE_MS) }),
         lastSeq: seq, lastBallAt: now, nextBallAt: new Date(nextBallAt), cycle, state: asJson(r.state), currentInnings: r.state.innings,
         status: r.matchCompleted ? 'completed' : 'live',
         ...(newCycle && { cycleStartSeq: seq }),
       },
     });
+    const updated: Match = { ...saved, state: r.state as unknown as Prisma.JsonValue };
     if (newCycle) await openInstance(tx, matchId, cycle, seq, now);
     if (r.matchCompleted) await closeInstance(tx, updated, r.state, seq, now);
     const card = r.state.cards[r.ball.innings - 1]!;

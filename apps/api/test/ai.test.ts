@@ -1,8 +1,9 @@
-import type { BallDto } from '@krikbuzz/shared';
+import { applyDelivery, createMatch, DEMO_SQUADS, generateDelivery, randomForBall, type BallDto } from '@krikbuzz/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRateLimiter } from '../src/config/rateLimiter';
 import { commentaryMatchesBall, fallbackCommentary } from '../src/modules/ai/commentary';
 import { CANNOT_ANSWER } from '../src/modules/ai/ask';
+import { partnerships } from '../src/modules/ai/facts';
 import { loadEnv } from '../src/config/env';
 import { createProvider, numbersAreGrounded } from '../src/modules/ai/provider';
 import { api, boot, bowl, bowlN, connect, freshDatabase, M, StubAi, until, type Instance } from './helpers';
@@ -80,8 +81,41 @@ describe('without a provider', () => {
     ];
     for (const [q, r] of cases) expect((await ask(i, q)).answer, q).toMatch(r);
   });
+  it('names who is yet to bat, in order, however it is asked', async () => {
+    // Still 12/1 after 1.0: Kulkarni out, Sethi in at three.
+    const rest = 'Kabir Rane, Dev Malhotra, Ishaan Patkar, Neel Bhosale, Arjun Tamhane, Yash Gokhale, Farhan Shaikh and Omkar Jadhav';
+    for (const q of ["Who hasn't batted till now?", 'who has not batted yet', 'Who is yet to bat?', 'which players are still to come in to bat', 'who are the remaining batters', 'name the players who havent batted so far', 'how many batters are left?', 'who is yet to bat for Mumbai Monsoons', 'who did not bat in the first innings']) {
+      expect((await ask(i, q)).answer, q).toContain(`8 players are yet to bat for Mumbai Monsoons: ${rest}.`);
+    }
+    const cases: [string, RegExp][] = [
+      ['who will bat next?', /^Kabir Rane is next in for Mumbai Monsoons/],
+      ['Who is the next batsman', /^Kabir Rane is next in/],
+      ['next batsman?', /^Kabir Rane is next in/], ['who is padded up next', /^Kabir Rane is next in/], ['who comes in next if a wicket falls', /^Kabir Rane is next in/],
+      ['which batsmen have not come to the crease yet', /^8 players are yet to bat/], ["who hasn't got a chance to bat", /^8 players are yet to bat/],
+      ['who is not out', /^Not out for Mumbai Monsoons: Aarav Deshmukh \(5 off \d\) and Vihaan Sethi/], ['how many wickets are left', /have 9 wickets left/],
+      ['has Dev Malhotra batted yet', /^Dev Malhotra has not batted/],
+      ['how many runs has Omkar Jadhav scored', /^Omkar Jadhav has not batted in this match yet/],
+      ['who is yet to bat for Bengaluru Blazers', /have not started their innings.*Karthik Hegde, Aditya Rao/],
+      ['which team is yet to bat', /^Bengaluru Blazers are yet to bat/],
+      ['who hasnt bowled yet', /^Zaid Ansari, Rahul Bhat, .* are the Bengaluru Blazers bowlers yet to bowl/],
+    ];
+    for (const [q, r] of cases) expect((await ask(i, q)).answer, q).toMatch(r);
+  });
+  it('works out partnerships, ducks and earlier overs exactly', async () => {
+    // The openers added 12 (4, 1, 6, wide) before the wicket, off 4 legal balls. Then two dots.
+    const opening = /^Aarav Deshmukh and Rohan Kulkarni added 12 runs from 4 legal balls for the first Mumbai Monsoons wicket\.$/;
+    const now = /^Aarav Deshmukh and Vihaan Sethi have added 0 runs from 2 legal balls for the second Mumbai Monsoons wicket and are still together\.$/;
+    const cases: [string, RegExp][] = [
+      ['highest partnership', opening], ['What is the best stand of the match?', opening], ['first wicket partnership', opening], ['last partnership', opening],
+      ['partnership between Deshmukh and Kulkarni', opening], ['what is the current partnership', now], ['how many runs is this partnership', now],
+      ['partnership between Kulkarni and Sethi', /have not batted together/], ['how much have the current pair added', now], ['what did the opening pair put on', opening], ['how many partnerships over 10', /been 1 partnership of 11 runs or more/], ['the over before the last one', /completed only 1 over/], ['second highest partnership', now], ['fifth highest partnership', /only 2 partnerships so far, so there is no fifth/],
+      ['fourth wicket partnership', /had only 2 partnerships so far/], ['list all partnerships', /first wicket, .*, 12; second wicket, .*, 0 unbroken/],
+      ['how many ducks', /^There have been no ducks/], ['second last over', /completed only 1 over/], ['second last wicket', /lost only 1 wicket/],
+    ];
+    for (const [q, r] of cases) expect((await ask(i, q)).answer, q).toMatch(r);
+  });
   it('never answers a different question from the one asked', async () => {
-    for (const q of ['how many fours has the top scorer hit', 'highest partnership', 'how many ducks', 'who is the oldest scorer', 'second last over', 'average score', 'why did the first wicket fall if at all before over 3']) {
+    for (const q of ['how many fours has the top scorer hit', 'who is the oldest scorer', 'which bowler has not conceded a boundary', 'how many runs has the captain scored', 'runs not scored by Sethi', 'average score', 'average partnership', 'partnership before the last wicket', 'why did the first wicket fall if at all before over 3']) {
       expect((await ask(i, q)).answer, q).toBe(CANNOT_ANSWER);
     }
   });
@@ -95,7 +129,11 @@ describe('without a provider', () => {
     await bowlN(i, 9, 'wicket');
     expect((await ask(i, 'How many runs are required to win?')).answer).toMatch(/need 13 runs from 120 balls/);
     expect((await ask(i, 'What is the required run rate?')).answer).toContain('0.65');
+    expect((await ask(i, 'how many ducks were there?')).answer).toMatch(/^There have been 8 ducks in this match: /);
+    expect((await ask(i, 'golden ducks')).answer).toMatch(/8 golden ducks|7 golden ducks/);
+    expect((await ask(i, "who hasn't batted till now")).answer).toMatch(/^9 players are yet to bat for Bengaluru Blazers: Nikhil Gowda, .* Everyone batted for Mumbai Monsoons\.$/);
     await bowl(i, '6', '6', '1');
+    expect((await ask(i, 'who did not bat')).answer).toMatch(/^Nikhil Gowda, .* did not bat for Bengaluru Blazers\. Everyone batted for Mumbai Monsoons\.$/);
     expect((await ask(i, 'Who won?')).answer).toBe('Bengaluru Blazers won by 10 wickets.');
     await until(async () => (await api(i).get(`${M}/summaries`)).body.summaries.length === 2);
     const { summaries } = (await api(i).get(`${M}/summaries`)).body;
@@ -334,6 +372,30 @@ describe('question limit', () => {
     expect(codes.filter((c) => c === 200)).toHaveLength(20);
     expect(codes[20]).toBe(429);
     await i.stop();
+  });
+});
+
+describe('the fact sheet', () => {
+  it('agrees with a ball-by-ball count of every partnership, over 60 simulated matches', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      let state = createMatch(seed, DEMO_SQUADS);
+      const counted = new Map<string, { runs: number; legalBalls: number }>();
+      for (let seq = 1; !state.completed; seq++) {
+        const r = applyDelivery(state, generateDelivery(state, randomForBall(seed, seq)), DEMO_SQUADS);
+        const key = `${r.ball.innings}:${[r.ball.batter, r.ball.nonStriker].sort().join('+')}`;
+        const p = counted.get(key) ?? { runs: 0, legalBalls: 0 };
+        counted.set(key, { runs: p.runs + r.ball.totalRuns, legalBalls: p.legalBalls + Number(r.ball.isLegal) });
+        state = r.state;
+      }
+      for (const card of state.cards) {
+        const all = partnerships(card);
+        expect(all.reduce((s, p) => s + p.runs, 0)).toBe(card.runs);
+        for (const p of all) {
+          expect({ runs: p.runs, legalBalls: p.legalBalls }, `match ${seed}, innings ${card.innings}, wicket ${p.wicket}`)
+            .toEqual(counted.get(`${card.innings}:${[...p.batters].sort().join('+')}`) ?? { runs: 0, legalBalls: 0 });
+        }
+      }
+    }
   });
 });
 

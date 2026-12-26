@@ -56,7 +56,7 @@ function SimulationControls() {
   );
   return (
     <Card title="Match simulation">
-      <p className="mb-3 text-[15px] text-muted">Controls the live demo match for everyone watching.</p>
+      <p className="mb-3 text-[15px] text-muted">Controls the live demo match for everyone watching. After a stop, play resumes by itself within 2 minutes.</p>
       <div className="grid grid-cols-2 gap-2">
         {action('Start', { action: 'start' }, <Play className="size-4" aria-hidden />)}
         {action('Stop', { action: 'stop' }, <Square className="size-4" aria-hidden />)}

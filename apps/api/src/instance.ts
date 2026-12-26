@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from './app';
 import type { Env } from './config/env';
 import { createContext } from './context';
-import { DEMO_ID, ensureAdmin, ensureDemoMatch } from './database/bootstrap';
+import { DEMO_ID, ensureAccounts, ensureDemoMatch } from './database/bootstrap';
 import { backfillInstances } from './modules/matches/instances';
 
 /** Starts one complete server: REST, WebSocket and, unless disabled, the simulator. */
@@ -24,7 +24,7 @@ export async function startInstance(env: Env, opts: { simulate?: boolean } = {})
   if (opts.simulate !== false) ctx.simulator.start();
   // Nobody has to wait for these, so they must not hold up a cold start. Password hashing alone takes seconds on a small instance.
   const background = Promise.all([
-    ensureAdmin(ctx.prisma, env).catch((err) => ctx.logger.error({ err }, 'Admin setup failed')),
+    ensureAccounts(ctx.prisma, env).catch((err) => ctx.logger.error({ err }, 'Account setup failed')),
     ctx.commentary.backfill().catch((err) => ctx.logger.warn({ err }, 'Commentary backfill failed')),
     backfillInstances(ctx.prisma, DEMO_ID).then((count) => count && ctx.logger.info({ count }, 'Rebuilt records of earlier matches'))
       .catch((err) => ctx.logger.warn({ err }, 'Match history backfill failed')),
