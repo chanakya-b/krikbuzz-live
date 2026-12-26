@@ -100,6 +100,48 @@ describe('with a provider', () => {
     expect(c.of('commentary').every((e) => e.commentary.source === 'ai')).toBe(true);
     c.close();
   });
+  it('shows a template line when AI is slow, then swaps in the AI line', async () => {
+    const slow = await boot(freshDatabase('ai3'), { ...await stub.start(), COMMENTARY_FALLBACK_MS: '300' });
+    const c = await connect(slow.port);
+    stub.delayMs = 900;
+    const [e] = await bowl(slow, '4');
+    const t = Date.now();
+    await until(() => c.of('commentary').length === 1);
+    expect(Date.now() - t).toBeLessThan(700);
+    expect(c.of('commentary')[0]).toMatchObject({ ballSeq: e!.seq, commentary: { source: 'fallback' } });
+    await until(() => c.of('commentary').length === 2);
+    expect(c.of('commentary')[1]).toMatchObject({ ballSeq: e!.seq, commentary: { source: 'ai' } });
+    expect(await slow.ctx.prisma.commentary.findMany({ select: { ballSeq: true, status: true } })).toEqual([{ ballSeq: e!.seq, status: 'generated' }]);
+    c.close();
+    await slow.stop();
+  });
+  it('lets later balls get their lines while an earlier call is stuck, and never asks twice', async () => {
+    const c = await connect(i.port);
+    stub.delayMs = 2000;
+    const [stuck] = await bowl(i, '4');
+    await until(() => stub.calls.some((x) => Array.isArray(x.user) && x.user.some((b: any) => b.seq === stuck!.seq)));
+    stub.delayMs = 0;
+    const [next] = await bowl(i, '6');
+    i.ctx.commentary.enqueue(next!.ball); // announced twice, for example by a retry
+    await until(() => c.of('commentary').length === 1, 1500);
+    expect(c.of('commentary')[0]!.ballSeq).toBe(next!.seq);
+    await until(() => c.of('commentary').length === 2);
+    expect(c.of('commentary')[1]).toMatchObject({ ballSeq: stuck!.seq, commentary: { source: 'ai' } });
+    const asked = stub.calls.filter((x) => Array.isArray(x.user)).flatMap((x) => x.user.map((b: any) => b.seq)).filter((s) => s === next!.seq || s === stuck!.seq);
+    expect(asked).toHaveLength(2);
+    c.close();
+  });
+  it('leaves no ball without a line when the server stops', async () => {
+    const x = await boot(freshDatabase('ai4'), await stub.start());
+    const c = await connect(x.port);
+    stub.delayMs = 5000;
+    await bowl(x, 'dot', 'dot', 'dot');
+    await x.stop();
+    const y = await boot(x.ctx.env.DATABASE_URL, {});
+    expect(await y.ctx.prisma.commentary.count()).toBe(3);
+    c.close();
+    await y.stop();
+  });
   it('replaces lines that contradict the ball', async () => {
     const c = await connect(i.port);
     stub.handler = (_s, u) => ({ lines: u.map((b: any) => ({ seq: b.seq, text: 'SIX! That brings up a century on 100!' })) });
@@ -159,6 +201,19 @@ describe('request budget', () => {
     expect(ai.paused).toBe(false);
     stub.stop();
   });
+  it('shares calls between two models, and asks the second when the first is slow', async () => {
+    const stub = new StubAi();
+    const ai = createProvider(loadEnv({ ...(await stub.start()), DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32), AI_MODEL: 'main', AI_FALLBACK_MODEL: 'spare', AI_REQUESTS_PER_MINUTE: '3' }))!;
+    for (let k = 0; k < 4; k++) await ai.complete(req);
+    expect(stub.models).toEqual(['main', 'spare', 'main', 'spare']);
+    stub.slow.add('main');
+    const t = Date.now();
+    await ai.complete({ ...req, timeoutMs: 8000 });
+    expect(Date.now() - t).toBeLessThan(3500);
+    expect(stub.models.slice(4)).toEqual(['main', 'spare']);
+    await expect(ai.complete(req)).rejects.toThrow(/budget/); // three each, and no more
+    stub.stop();
+  });
   it('after a refusal, waits only as long as the provider asks', async () => {
     const stub = new StubAi();
     const ai = await provider(stub, '100');
@@ -189,7 +244,7 @@ describe('grounding checks', () => {
     const b = { batter: 'Ishaan Patkar', bowler: 'Tejas Murthy', batterRuns: 4, extras: 0, totalRuns: 4, inningsRuns: 5, inningsWickets: 0 } as BallDto;
     expect(commentaryMatchesBall('Murthy is punched away through the field by Patkar for four!', b)).toBe(false);
     expect(commentaryMatchesBall('Patkar drives through the covers for four!', b)).toBe(false);
-    for (const t of ['Four! Patkar is off the mark.', 'Four, down the leg side from Murthy.', 'Four! Murthy starts his spell badly.', 'Four, and the score moves to sixty.']) {
+    for (const t of ['Four! Patkar is off the mark.', 'Four, down the leg side from Murthy.', 'Four, and it strays down leg.', 'Four! Murthy starts his spell badly.', 'Four, and the score moves to sixty.']) {
       expect(commentaryMatchesBall(t, b), t).toBe(false);
     }
     expect(commentaryMatchesBall('Four! Patkar will enjoy that one, and Murthy will not.', b)).toBe(true);

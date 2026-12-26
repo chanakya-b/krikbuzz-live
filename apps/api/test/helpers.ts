@@ -24,7 +24,7 @@ export function freshDatabase(name: string): string {
 export function boot(databaseUrl: string, env: Record<string, string> = {}, opts = { simulate: false }) {
   return startInstance(loadEnv({
     NODE_ENV: 'test', PORT: '0', DATABASE_URL: databaseUrl, JWT_SECRET: 'test-secret-that-is-at-least-32-chars',
-    ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, BALL_INTERVAL_MS: '100', ...env,
+    ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, SIMULATOR_NORMAL_DELAY_MS: '100', SIMULATOR_WICKET_DELAY_MS: '250', ...env,
   }), opts);
 }
 export type Instance = Awaited<ReturnType<typeof boot>>;
@@ -45,7 +45,6 @@ export async function bowl(i: Instance, ...outcomes: SimulateInput['outcome'][])
   const events: Extract<ServerEvent, { type: 'ball' }>[] = [];
   for (const outcome of outcomes) {
     const e = await i.ctx.balls.bowl('demo', { outcome });
-    if (typeof e === 'string') throw new Error(e);
     events.push(e);
   }
   return events;
@@ -89,6 +88,8 @@ export class StubAi {
   status = 200;
   /** Models that always answer 503, as an overloaded provider does. */
   busy = new Set<string>();
+  /** Models that take six seconds. */
+  slow = new Set<string>();
   models: string[] = [];
   delayMs = 0;
   headers: Record<string, string> = {};
@@ -101,6 +102,7 @@ export class StubAi {
       this.models.push(model);
       const [system, user] = [messages[0].content, JSON.parse(messages[1].content)];
       this.calls.push({ system, user });
+      if (this.slow.has(model)) await new Promise((r) => setTimeout(r, 6000));
       if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
       res.writeHead(this.busy.has(model) ? 503 : this.status, { 'content-type': 'application/json', ...this.headers });
       const out = this.handler(system, user);
@@ -108,7 +110,7 @@ export class StubAi {
     });
     await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', r));
     return {
-      AI_PROVIDER: 'openai', AI_API_KEY: 'stub-key', AI_MIN_INTERVAL_MS: '50', AI_REQUESTS_PER_MINUTE: '1000',
+      AI_PROVIDER: 'openai', AI_API_KEY: 'stub-key', AI_MIN_INTERVAL_MS: '50', COMMENTARY_FALLBACK_MS: '3000', AI_REQUESTS_PER_MINUTE: '1000',
       AI_BASE_URL: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`,
     };
   }

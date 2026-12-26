@@ -1,12 +1,12 @@
 # Testing
 
-Results from 25 December 2026 on an Apple silicon Mac with a local PostgreSQL 17. All passed.
+Results from 26 December 2026 on an Apple silicon Mac with a local PostgreSQL 17.
 
 | Suite | Command | Result |
 |---|---|---|
 | Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
-| API, WebSocket, predictions, chat, AI | `pnpm test:api` | 62 tests: 61 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
-| Browser journeys, layout, accessibility | `pnpm test:e2e` | 26 passed (Chrome) |
+| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 80 tests: 79 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
+| Browser journeys, layout, accessibility | `pnpm test:e2e` | 28 tests, all passed |
 | Types | `pnpm typecheck` | Clean |
 
 The same suites also passed on GitHub Actions (Linux, Node.js 22, Chromium).
@@ -15,21 +15,23 @@ The Redis test passed locally against Redis 7.4.2 and runs on every GitHub Actio
 
 ## Delivery to 50 fans
 
-`pnpm loadtest`: 50 WebSocket clients for 40 seconds, server in its own process, a ball every 0.5 s (five times the normal rate), one client cut off every second.
+`pnpm loadtest`: 50 WebSocket clients for 25 seconds, server in its own process, a ball every 0.5 s (eight times the normal rate), one client cut off every second.
 
 | Measure | Result |
 |---|---|
-| Live deliveries measured | 4,161 |
-| Latency p50 / p95 / p99 | 10 / 13 / 16 ms |
+| Live deliveries measured | 2,613 |
+| Latency p50 / p95 / p99 | 10 / 13 / 17 ms |
 | Maximum latency | 18 ms (requirement: 1,000 ms) |
-| Forced reconnects | 39 |
+| Forced reconnects | 24 |
 | Missing, duplicate, out-of-order balls | 0, 0, 0 |
 
 Latency runs from generating the ball, before it is stored, to receipt. Server and clients shared one machine, so internet latency is not included.
 
-## Ball timing
+## Ball timing and startup
 
-Over 205 consecutive balls at the default setting, the average gap was 2.500 s and the longest 2.537 s. The production build was killed with `kill -9` and resumed from the next ball.
+**Ball timing.** Measured at the default settings: 37 ordinary intervals between 4.003 and 4.009 s, and 2 after wickets, both 8.006 s. Balls reached a local client within 20 ms of being bowled. The production build was killed with `kill -9` and resumed from the next ball.
+
+**Startup.** The old start command took 2.3 s and 1.9 s of processor time; the new one 0.64 s and 0.78 s. Free hosting has a small fraction of this processor, so the saving there is larger.
 
 ## Real AI provider
 
@@ -37,19 +39,19 @@ Checked on 25 December 2026 with a free-tier Gemini key.
 
 `pnpm --filter @krikbuzz/api ai:check` made 16 calls with no failures (median 1 s, before the current model order was chosen). Moderation judged all 5 samples correctly, including subtle abuse and a message telling it to approve itself. Ask the Match gave grounded answers, declined two questions the data cannot answer, and ignored an instruction to report a false score. The innings summary was correct.
 
-The running app was then watched at normal match speed with a question every 12 seconds. Over the last two runs (75 balls, 171 seconds):
+The running app was watched for 75 s on 26 December, while Google was slow (identical requests took between 2 and more than 15 s):
 
 | Measure | Result |
 |---|---|
-| Commentary written by AI | 63 of 67 lines (94%); the rest used templates |
-| Questions answered by AI | 14 of 14 |
-| Typical delay between ball and commentary | 6 to 8 s, at most 13.4 s |
+| Every ball has a line | Within 4.0 s; half within 3.2 s |
+| Lines finally written by AI | 14 of 16; the rest used templates |
+| Questions answered by AI | 4 of 4 |
 
 These results depend on Google's load at the time. The newest model returned 503 in several earlier calls, which is why there is a fallback model.
 
 ## Live deployment
 
-Checked on 25 December 2026 from India against the deployed services.
+Checked on 25 December 2026 from India, before the changes of 26 December.
 
 - WebSocket: replayed from a given sequence, then live; 26 consecutive balls with none missing or repeated. Delivery took 88 to 357 ms, including the internet.
 - Commentary: 15 of 17 lines written by AI.
@@ -64,6 +66,10 @@ Checked on 25 December 2026 from India against the deployed services.
 - **WebSocket:** 40 clients joining mid-play, balls bowled during a slow replay, dropped and repeated events, reconnect, a second instance with and without Redis.
 - **Auth:** forged, unsigned and expired tokens; fan and admin access; login limits.
 - **Predictions:** late, duplicate, ten simultaneous submissions, submissions racing the first ball, all scores, void overs, no double settlement, ties.
+- **Matches:** separate chat, leaderboard, predictions, balls and summaries; results kept; a message caught in moderation as the match changes; abandoned matches; restarts; no double settlement.
+- **Timing:** normal and wicket pauses, across a restart and with two servers; never early; broadcast at once.
+- **Commentary:** template at the deadline then replaced by AI, a stuck call not holding up others, no repeated calls.
+- **Browser:** network loss and automatic recovery with every ball listed once, a sleeping server, and the full change from one match to the next.
 - **Chat and AI:** rolling limit, 422 with nothing stored, disguised abuse, harmless cricket talk, slow, failing and dishonest model responses.
 - **Browser:** full journeys, dropped socket, unreachable API, keyboard use, 320, 375, 390, 430, 768, 1024 and 1440 px, WCAG A and AA checks in both themes.
 

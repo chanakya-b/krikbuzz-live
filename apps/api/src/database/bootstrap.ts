@@ -4,6 +4,8 @@ import bcrypt from 'bcryptjs';
 import { randomInt } from 'node:crypto';
 import type { Env } from '../config/env';
 import { logger } from '../config/logger';
+import { closeInstance, openInstance } from '../modules/matches/instances';
+import { stateOf } from '../modules/matches/service';
 
 export const DEMO_ID = 'demo';
 
@@ -24,7 +26,9 @@ export async function ensureDemoMatch(prisma: PrismaClient) {
     },
   });
   // The demo is always live: a manual stop does not outlast a restart.
-  await prisma.match.update({ where: { id: DEMO_ID }, data: { simulator: 'running' } });
+  const m = await prisma.match.update({ where: { id: DEMO_ID }, data: { simulator: 'running' } });
+  await openInstance(prisma, m.id, m.cycle, m.cycleStartSeq);
+  if (m.status === 'completed') await closeInstance(prisma, m, stateOf(m), m.lastSeq, m.lastBallAt ?? undefined);
 }
 
 export async function ensureAdmin(prisma: PrismaClient, env: Env) {

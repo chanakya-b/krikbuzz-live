@@ -10,7 +10,7 @@ const PAGE = 30;
 export function Commentary({ match, balls }: { match: MatchDto; balls: BallDto[] }) {
   const [oldestFirst, setOldestFirst] = useState(false);
   const [shown, setShown] = useState(PAGE);
-  const latest = balls.at(-1)?.seq;
+  const latest = match.state.completed ? undefined : balls.at(-1)?.seq;
   const visible = oldestFirst ? balls.slice(0, shown) : balls.slice(-shown).reverse();
   const groups: { key: string; title: string; balls: BallDto[] }[] = [];
   for (const b of visible) {

@@ -1,14 +1,16 @@
-import type { BallDto, ChatDto, MatchDto, ServerEvent, SummaryDto } from '@krikbuzz/shared';
+import type { BallDto, ChatDto, CommentaryDto, MatchDto, ServerEvent, SummaryDto } from '@krikbuzz/shared';
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { api, errorText, WS_URL } from './api';
+import { api, errorText, isUnreachable, WS_URL } from './api';
+import { toast } from './ui';
 
-export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting' | 'recovering' | 'disconnected';
+export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting' | 'recovering';
 interface LiveState {
   matchId: string | null;
   match: MatchDto | null;
-  /** Balls of the current play-through, in sequence order. */
+  /** Balls of the match in progress, in sequence order. */
   balls: BallDto[];
+  /** May still hold messages from the match before: each carries its `cycle`. */
   chat: ChatDto[] | null;
   summaries: SummaryDto[];
   status: ConnectionStatus;
@@ -23,7 +25,14 @@ export const useLive = create<LiveState>(() => initial);
 const { setState: set, getState: get } = useLive;
 
 const MAX_CHAT = 200;
-const PING_MS = 20_000;
+/** A dead network can leave a socket looking open, so silence is checked for, not waited for. */
+const PING_MS = 5000;
+const PONG_MS = 4000;
+const CONNECT_MS = 15_000;
+const MAX_BACKOFF_MS = 8000;
+
+/** An AI line replaces a template line, never the other way round. */
+const better = (now: CommentaryDto | null, next: CommentaryDto | null) => (!next || (now?.source === 'ai' && next.source !== 'ai') ? now : next);
 
 class LiveConnection {
   private ws: WebSocket | null = null;
@@ -31,13 +40,16 @@ class LiveConnection {
   private attempts = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private ping: ReturnType<typeof setInterval> | undefined;
-  private lastHeard = 0;
+  private probe: ReturnType<typeof setTimeout> | undefined;
+  /** Newest ball announced by the server, which may be ahead of what has been applied. */
+  private announced = 0;
   private closed = false;
   private recovering = false;
 
   constructor(private id: string) {
     set({ ...initial, matchId: id });
     window.addEventListener('online', this.wake);
+    window.addEventListener('offline', this.lost);
     document.addEventListener('visibilitychange', this.wake);
     void this.load();
   }
@@ -55,50 +67,76 @@ class LiveConnection {
       this.open();
     } catch (e) {
       if (this.closed) return;
-      set({ error: errorText(e), status: 'disconnected' });
+      // Keep trying quietly while the server wakes up; only a real answer, such as "not found", is an error.
+      set({ error: isUnreachable(e) ? null : errorText(e) });
       this.retry = setTimeout(this.load, this.backoff());
     }
   };
 
   private backoff() {
-    return Math.min(10_000, 500 * 2 ** this.attempts++) * (0.75 + Math.random() * 0.5);
+    return Math.min(MAX_BACKOFF_MS, 500 * 2 ** this.attempts++) * (0.75 + Math.random() * 0.5);
   }
 
   private open() {
     clearTimeout(this.retry);
-    this.ws?.close();
+    this.drop();
     const ws = new WebSocket(`${WS_URL}/ws?matchId=${encodeURIComponent(this.id)}&since=${this.lastSeq}`);
     this.ws = ws;
-    this.lastHeard = Date.now();
+    this.expect(CONNECT_MS);
     ws.onmessage = (m) => {
       if (ws !== this.ws) return;
-      this.lastHeard = Date.now();
+      clearTimeout(this.probe);
+      this.probe = undefined;
       this.handle(JSON.parse(m.data as string) as ServerEvent);
     };
-    ws.onclose = () => {
-      if (this.closed || ws !== this.ws) return;
-      clearInterval(this.ping);
-      set({ status: this.attempts >= 4 ? 'disconnected' : 'reconnecting' });
-      this.retry = setTimeout(() => this.open(), this.backoff());
-    };
-    clearInterval(this.ping);
-    this.ping = setInterval(() => {
-      // A dead network can leave a socket looking open: silence through two pings means it is gone.
-      if (Date.now() - this.lastHeard > PING_MS * 2.2) ws.close();
-      else if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"ping"}');
-    }, PING_MS);
+    ws.onclose = () => { if (ws === this.ws) this.lost(); };
+    this.ping = setInterval(this.check, PING_MS);
   }
 
+  /** Forgets the socket without waiting for a close handshake, which never finishes on a dead network. */
+  private drop() {
+    clearInterval(this.ping);
+    clearTimeout(this.probe);
+    this.probe = undefined;
+    const old = this.ws;
+    this.ws = null;
+    old?.close();
+  }
+
+  /** Unless something arrives in time, the connection is dead. */
+  private expect(ms: number) {
+    this.probe ??= setTimeout(this.lost, ms);
+  }
+
+  private check = () => {
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    this.ws.send('{"type":"ping"}');
+    this.expect(PONG_MS);
+  };
+
+  /** The score stays on screen, `lastSeq` is kept, and reconnecting starts by itself. */
+  private lost = () => {
+    if (this.closed || !get().match) return;
+    this.drop();
+    set({ status: 'reconnecting' });
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => this.open(), this.backoff());
+  };
+
+  /** Back online, or back on this tab: do not sit out the rest of a backoff. */
   private wake = () => {
-    if (document.visibilityState !== 'visible' || !this.ws) return;
-    if (this.ws.readyState === WebSocket.CLOSED) { this.attempts = 0; this.open(); }
+    if (this.closed || document.visibilityState !== 'visible') return;
+    if (this.ws?.readyState === WebSocket.OPEN) return this.check();
+    if (this.ws?.readyState === WebSocket.CONNECTING) return;
+    this.attempts = 0;
+    if (get().match) this.open(); else void this.load();
   };
 
   private handle(e: ServerEvent) {
     switch (e.type) {
       case 'hello':
         // The server knows fewer balls than we do: its data was rebuilt, so start again.
-        if (e.lastSeq < this.lastSeq) { this.ws = null; void this.load(); return; }
+        if (e.lastSeq < this.lastSeq) { this.drop(); void this.load(); return; }
         if (e.lastSeq > this.lastSeq + 1) set({ status: 'recovering' });
         return;
       case 'ball': return this.onBall(e.ball, e.match);
@@ -109,7 +147,7 @@ class LiveConnection {
         return;
       case 'match': return this.onMatch(e.match);
       case 'commentary':
-        return set((s) => ({ balls: s.balls.map((b) => (b.seq === e.ballSeq ? { ...b, commentary: e.commentary } : b)) }));
+        return set((s) => ({ balls: s.balls.map((b) => (b.seq === e.ballSeq ? { ...b, commentary: better(b.commentary, e.commentary) } : b)) }));
       case 'chat':
         return set((s) => (s.chat?.some((m) => m.id === e.message.id) ? s : { chat: [...(s.chat ?? []), e.message].slice(-MAX_CHAT) }));
       case 'over_complete': return set((s) => ({ settled: s.settled + 1 }));
@@ -122,9 +160,13 @@ class LiveConnection {
     const now = get().match;
     if (now && match.lastSeq < now.lastSeq) return;
     set((s) => ({ match, balls: s.balls.filter((b) => b.cycle === match.cycle) }));
+    if (!now || match.cycle === now.cycle) return;
+    toast(`Match ${match.cycle} has started. Chat and points start fresh.`);
+    void this.refresh();
   }
 
   private onBall(ball: BallDto, match?: MatchDto) {
+    this.announced = Math.max(this.announced, ball.seq);
     if (ball.seq <= this.lastSeq) return;
     if (ball.seq !== this.lastSeq + 1 && this.lastSeq > 0) return void this.recover();
     this.append([ball]);
@@ -145,12 +187,16 @@ class LiveConnection {
     this.recovering = true;
     set({ status: 'recovering' });
     try {
-      const { balls } = await api<{ balls: BallDto[] }>(`/matches/${this.id}/balls?since=${this.lastSeq}`);
-      this.append(balls);
+      // Balls announced during a fetch are not in its answer, so go round until nothing is outstanding.
+      do {
+        const { balls } = await api<{ balls: BallDto[] }>(`/matches/${this.id}/balls?since=${this.lastSeq}`);
+        if (!balls.length) break;
+        this.append(balls);
+      } while (this.lastSeq < this.announced);
       this.onMatch((await api<{ match: MatchDto }>(`/matches/${this.id}`)).match);
       set({ status: 'live' });
     } catch {
-      this.ws?.close();
+      this.lost();
     } finally {
       this.recovering = false;
     }
@@ -159,34 +205,34 @@ class LiveConnection {
   /** Commentary, chat and settlements are not sequenced, so catch up on them after every connection. */
   private async refresh() {
     set((s) => ({ settled: s.settled + 1 }));
-    const gap = get().balls.find((b) => !b.commentary);
+    const balls = get().balls;
+    // From the first ball without a line, and far enough back to catch template lines that AI has since replaced.
+    const from = balls.find((b) => !b.commentary)?.seq ?? Infinity;
+    const since = Math.min(from, balls.at(-10)?.seq ?? balls[0]?.seq ?? Infinity) - 1;
     await Promise.allSettled([
       api<{ messages: ChatDto[] }>(`/matches/${this.id}/chat`).then(({ messages }) => set((s) => {
-        const seen = new Set(messages.map((m) => m.id));
-        return { chat: [...messages, ...(s.chat ?? []).filter((m) => !seen.has(m.id) && m.createdAt > (messages.at(-1)?.createdAt ?? ''))] };
+        const all = new Map([...(s.chat ?? []), ...messages].map((m) => [m.id, m]));
+        return { chat: [...all.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-MAX_CHAT) };
       })),
       api<{ summaries: SummaryDto[] }>(`/matches/${this.id}/summaries`).then(({ summaries }) => set({ summaries })),
-      gap && api<{ balls: BallDto[] }>(`/matches/${this.id}/balls?since=${gap.seq - 1}`).then(({ balls }) => {
+      Number.isFinite(since) && api<{ balls: BallDto[] }>(`/matches/${this.id}/balls?since=${since}`).then(({ balls }) => {
         const text = new Map(balls.map((b) => [b.seq, b.commentary]));
-        set((s) => ({ balls: s.balls.map((b) => (b.commentary ? b : { ...b, commentary: text.get(b.seq) ?? null })) }));
+        set((s) => ({ balls: s.balls.map((b) => ({ ...b, commentary: better(b.commentary, text.get(b.seq) ?? null) })) }));
       }),
     ]);
   }
 
-  retryNow = () => { this.attempts = 0; if (get().match) this.open(); else void this.load(); };
-
   close() {
     this.closed = true;
     clearTimeout(this.retry);
-    clearInterval(this.ping);
     window.removeEventListener('online', this.wake);
+    window.removeEventListener('offline', this.lost);
     document.removeEventListener('visibilitychange', this.wake);
-    this.ws?.close();
+    this.drop();
   }
 }
 
 let active: { id: string; users: number; connection: LiveConnection; idle?: ReturnType<typeof setTimeout> } | null = null;
-export const retryConnection = () => active?.connection.retryNow();
 
 /** Keeps one shared connection open while any mounted screen follows the match. */
 export function useLiveMatch(id: string) {

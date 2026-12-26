@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from './app';
 import type { Env } from './config/env';
 import { createContext } from './context';
-import { ensureAdmin, ensureDemoMatch } from './database/bootstrap';
+import { DEMO_ID, ensureAdmin, ensureDemoMatch } from './database/bootstrap';
+import { backfillInstances } from './modules/matches/instances';
 
 /** Starts one complete server: REST, WebSocket and, unless disabled, the simulator. */
 export async function startInstance(env: Env, opts: { simulate?: boolean } = {}) {
@@ -11,7 +12,6 @@ export async function startInstance(env: Env, opts: { simulate?: boolean } = {})
   await ctx.prisma.$connect();
   ctx.logger.info('Database connected');
   await ensureDemoMatch(ctx.prisma);
-  await ensureAdmin(ctx.prisma, env);
 
   const server = createServer(createApp(ctx));
   ctx.hub.attach(server);
@@ -20,13 +20,21 @@ export async function startInstance(env: Env, opts: { simulate?: boolean } = {})
     server.listen(env.PORT, '0.0.0.0', resolve);
   });
   const port = (server.address() as AddressInfo).port;
-  ctx.logger.info({ port }, 'Server listening');
+  ctx.logger.info({ port, startupMs: Math.round(process.uptime() * 1000) }, 'Server listening');
   if (opts.simulate !== false) ctx.simulator.start();
-  ctx.commentary.backfill().catch((err) => ctx.logger.warn({ err }, 'Commentary backfill failed'));
+  // Nobody has to wait for these, so they must not hold up a cold start. Password hashing alone takes seconds on a small instance.
+  const background = Promise.all([
+    ensureAdmin(ctx.prisma, env).catch((err) => ctx.logger.error({ err }, 'Admin setup failed')),
+    ctx.commentary.backfill().catch((err) => ctx.logger.warn({ err }, 'Commentary backfill failed')),
+    backfillInstances(ctx.prisma, DEMO_ID).then((count) => count && ctx.logger.info({ count }, 'Rebuilt records of earlier matches'))
+      .catch((err) => ctx.logger.warn({ err }, 'Match history backfill failed')),
+  ]);
+  if (env.NODE_ENV === 'test') await background;
 
   const stop = async () => {
     await ctx.simulator.stop();
-    ctx.commentary.close();
+    await background;
+    await ctx.commentary.close();
     ctx.hub.close();
     await new Promise<void>((r) => { server.close(() => r()); server.closeIdleConnections(); setTimeout(r, 2000).unref(); });
     ctx.bus.close();

@@ -15,12 +15,13 @@ export function Predictions({ match, compact }: { match: MatchDto; compact?: boo
   const { user, ready } = useAuth();
   const settled = useLive((s) => s.settled);
   const client = useQueryClient();
-  const key = ['predictions', match.id, user?.id];
+  const id = match.instanceId;
+  const key = ['predictions', id, user?.id];
   const query = useQuery({
     queryKey: key, enabled: !!user,
-    queryFn: () => api<{ predictions: PredictionDto[] }>(`/matches/${match.id}/predictions/me`).then((r) => r.predictions),
+    queryFn: () => api<{ predictions: PredictionDto[] }>(`/matches/${id}/predictions/me`).then((r) => r.predictions),
   });
-  useEffect(() => { void client.invalidateQueries({ queryKey: ['predictions', match.id] }); }, [settled, client, match.id]);
+  useEffect(() => { void client.invalidateQueries({ queryKey: ['predictions', id] }); }, [settled, client, id]);
 
   const next = nextPredictable(match.state);
   const slot = next && `${match.cycle}-${next.innings}-${next.over}`;
@@ -28,11 +29,11 @@ export function Predictions({ match, compact }: { match: MatchDto; compact?: boo
   // A choice made for an over that has since begun does not carry over to the next one.
   const bucket = choice?.slot === slot ? choice?.bucket : undefined;
   const mine = query.data ?? [];
-  const placed = next && mine.find((p) => p.cycle === match.cycle && p.innings === next.innings && p.over === next.over);
+  const placed = next && mine.find((p) => p.innings === next.innings && p.over === next.over);
   const name = useId();
 
   const submit = useMutation({
-    mutationFn: (v: { innings: number; over: number; bucket: Bucket }) => api<{ prediction: PredictionDto }>(`/matches/${match.id}/predictions`, { method: 'POST', body: v }),
+    mutationFn: (v: { innings: number; over: number; bucket: Bucket }) => api<{ prediction: PredictionDto }>(`/matches/${id}/predictions`, { method: 'POST', body: v }),
     onSuccess: ({ prediction }) => {
       client.setQueryData<PredictionDto[]>(key, (old) => [prediction, ...(old ?? [])]);
       toast(`Prediction in: ${prediction.bucket} runs from over ${prediction.over}`, 'success');
@@ -46,7 +47,7 @@ export function Predictions({ match, compact }: { match: MatchDto; compact?: boo
   const card = currentCard(match.state);
   const ballsUntil = card.overDeliveries > 0 ? 6 - (card.legalBalls % 6) : 0;
   const current = Math.floor(card.legalBalls / 6) + 1;
-  const running = card.overDeliveries > 0 ? mine.find((p) => p.cycle === match.cycle && p.innings === match.state.innings && p.over === current) : undefined;
+  const running = card.overDeliveries > 0 ? mine.find((p) => p.innings === match.state.innings && p.over === current) : undefined;
   const history = mine.filter((p) => p.id !== placed?.id && p.id !== running?.id).slice(0, compact ? 3 : 20);
 
   return (
@@ -95,7 +96,7 @@ export function Predictions({ match, compact }: { match: MatchDto; compact?: boo
             : !running && !history.length ? <Notice icon={Target} title="Nothing settled yet">Your result appears here as soon as an over you predicted is finished.</Notice> : (
               <ul className="divide-y divide-line">
                 {running && <Row p={running} live={`${card.overRuns} so far`} />}
-                {history.map((p) => <Row key={p.id} p={p} previous={p.cycle !== match.cycle} />)}
+                {history.map((p) => <Row key={p.id} p={p} />)}
               </ul>
             )}
         </Card>
@@ -104,13 +105,13 @@ export function Predictions({ match, compact }: { match: MatchDto; compact?: boo
   );
 }
 
-function Row({ p, live, previous }: { p: PredictionDto; live?: string; previous?: boolean }) {
+export function Row({ p, live }: { p: PredictionDto; live?: string }) {
   return (
     <li className="flex items-center gap-3 py-2.5">
       <div className="min-w-0 flex-1">
         <p className="text-[15px] font-medium">Over {p.over}: {p.bucket} runs</p>
         <p className="text-[13px] text-muted">
-          {previous ? 'Previous match, ' : ''}{p.innings === 1 ? '1st' : '2nd'} innings.{' '}
+          {p.innings === 1 ? '1st' : '2nd'} innings.{' '}
           {live ? `Locked, ${live}` : p.status === 'settled' ? `${plural(p.actualRuns ?? 0, 'run')} scored` : p.status === 'void' ? 'Over was not bowled' : 'Waiting for the over'}
         </p>
       </div>

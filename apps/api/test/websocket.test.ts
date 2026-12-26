@@ -96,6 +96,33 @@ describe('WebSocket delivery', () => {
     await until(() => b.seqs.length === 7);
     expect(contiguous([...a.seqs, ...b.seqs])).toBe(true);
   });
+  it('sends the latest score with a replay that overlaps a new ball', async () => {
+    const top = await lastSeq();
+    const real = i.ctx.prisma.ball.findMany;
+    // A ball commits after the hub has read the score but before it reads the balls.
+    let once = false;
+    vi.spyOn(i.ctx.prisma.ball, 'findMany').mockImplementation(((args: any) => (async () => {
+      if (!once) { once = true; await bowl(i, '2'); }
+      return real.call(i.ctx.prisma.ball, args);
+    })()) as any);
+    const c = await join(`matchId=demo&since=${top}`);
+    await until(() => c.of('match').at(-1)?.match.lastSeq === top + 1);
+    expect(c.seqs).toEqual([top + 1]);
+  });
+  it('carries a client across a match change it slept through', async () => {
+    const a = await join();
+    const [e] = await bowlN(i, 1);
+    await until(() => a.seqs.length === 1);
+    a.ws.terminate();
+    await bowlN(i, 2);
+    const next = await i.ctx.balls.reset('demo');
+    await bowlN(i, 3);
+    const b = await join(`matchId=demo&since=${e!.seq}`);
+    expect(b.seqs).toEqual(range(e!.seq + 1, e!.seq + 5));
+    expect(b.balls.map((x) => x.ball.cycle)).toEqual([next.cycle - 1, next.cycle - 1, next.cycle, next.cycle, next.cycle]);
+    expect(b.of('match').at(-1)!.match.instanceId).toBe(`demo-${next.cycle}`);
+    expect(b.events.findIndex((x) => x.type === 'match')).toBeLessThan(b.events.findIndex((x) => x.type === 'replay_complete'));
+  });
   it('a second instance without Redis receives balls within a second', async () => {
     const other = await boot(url);
     const c = await join('matchId=demo', other.port);
@@ -117,7 +144,7 @@ describe.skipIf(!process.env.TEST_REDIS_URL)('Redis fan-out', () => {
     await bowlN(a, 20);
     await until(() => c.seqs.length === 20);
     expect(c.seqs).toEqual(range(top + 1, top + 20));
-    a.ctx.bus.publish({ type: 'chat', matchId: 'demo', message: { id: 'x', userId: 'u', name: 'n', text: 'hi', createdAt: '' } });
+    a.ctx.bus.publish({ type: 'chat', matchId: 'demo', message: { id: 'x', cycle: 1, userId: 'u', name: 'n', text: 'hi', createdAt: '' } });
     await until(() => c.of('chat').length === 1);
     const user = `u${Date.now()}`;
     const results = [];

@@ -47,7 +47,10 @@ export interface BallDto extends BallFacts {
 }
 export interface TeamDto { name: string; short: string }
 export interface MatchDto {
+  /** Permanent id while live (`demo`), or the instance id of a finished match (`demo-12`). */
   id: string;
+  /** Identity of this particular match, for example `demo-13`. `cycle` is its number. */
+  instanceId: string;
   title: string;
   teamA: string;
   teamB: string;
@@ -71,6 +74,15 @@ export interface MatchDto {
   };
   state: MatchState;
 }
+/** A finished match, as listed in the history. */
+export interface PastMatchDto {
+  id: string;
+  number: number;
+  title: string;
+  result: string;
+  innings: { team: string; runs: number; wickets: number; overs: string }[];
+  completedAt: string | null;
+}
 export interface PredictionDto {
   id: string;
   cycle: number;
@@ -90,7 +102,7 @@ export interface LeaderboardRow {
   settled: number;
   recent: number[];
 }
-export interface ChatDto { id: string; userId: string; name: string; text: string; createdAt: string }
+export interface ChatDto { id: string; cycle: number; userId: string; name: string; text: string; createdAt: string }
 export interface SummaryDto {
   cycle: number;
   innings: number;

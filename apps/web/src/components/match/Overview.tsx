@@ -3,6 +3,7 @@ import { currentCard, economy, formatOvers, strikeRate, type BallDto, type Match
 import { Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { Card } from '../ui';
+import { PastMatches } from './notices';
 import { BallRow } from './parts';
 
 export function Overview({ match, balls, summaries }: { match: MatchDto; balls: BallDto[]; summaries: SummaryDto[] }) {
@@ -48,15 +49,15 @@ export function Overview({ match, balls, summaries }: { match: MatchDto; balls: 
           </ul>
         ) : <p className="text-sm text-muted">The first over of this innings is under way.</p>}
       </Card>
-      {summaries[0] && <Summary match={match} summary={summaries[0]} />}
+      {summaries[0] && <Summary summary={summaries[0]} />}
+      <PastMatches match={match} />
     </div>
   );
 }
 
-function Summary({ match, summary: s }: { match: MatchDto; summary: SummaryDto }) {
-  const which = `${s.innings === 1 ? '1st' : '2nd'} innings${s.cycle === match.cycle ? '' : ', previous match'}`;
+export function Summary({ summary: s }: { summary: SummaryDto }) {
   return (
-    <Card title="Innings summary" action={<span className="text-[13px] text-muted">{which}</span>}>
+    <Card title="Innings summary" action={<span className="text-[13px] text-muted">{s.innings === 1 ? '1st' : '2nd'} innings</span>}>
       <p className="text-[15px]">{s.overview}</p>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-muted">{s.highlights.map((h) => <li key={h}>{h}</li>)}</ul>
       <p className="mt-3 flex items-center gap-1.5 text-[13px] text-muted">{s.source === 'ai' ? <><Sparkles className="size-3.5" aria-hidden />Written by AI from match data</> : 'Compiled from match data'}</p>

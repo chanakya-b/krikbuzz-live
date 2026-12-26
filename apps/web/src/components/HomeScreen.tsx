@@ -3,12 +3,12 @@ import type { MatchDto } from '@krikbuzz/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, MessageCircle, RadioTower, Sparkles, Target, WifiOff } from 'lucide-react';
 import Link from 'next/link';
-import { api, errorText } from '@/lib/api';
+import { api, errorText, isUnreachable } from '@/lib/api';
 import { useLiveMatch } from '@/lib/live';
-import { SlowHint } from './match/MatchCentre';
+import { ConnectionNotice, MatchChange, MatchLoading } from './match/notices';
 import { BallRow } from './match/parts';
 import { Scoreboard } from './match/Scoreboard';
-import { Button, buttonClass, Card, Notice, Skeleton } from './ui';
+import { Button, buttonClass, Card, Notice } from './ui';
 
 const JOIN = [
   { href: 'predictions', icon: Target, title: 'Predict the next over', text: 'Pick a run range before the over begins and earn up to 10 points.' },
@@ -17,11 +17,13 @@ const JOIN = [
 ];
 
 export function HomeScreen() {
-  const q = useQuery({ queryKey: ['matches'], queryFn: () => api<{ matches: MatchDto[] }>('/matches').then((r) => r.matches) });
+  const q = useQuery({ queryKey: ['matches'], queryFn: () => api<{ matches: MatchDto[] }>('/matches').then((r) => r.matches),
+    retry: (n, e) => isUnreachable(e) || n < 2, retryDelay: (n) => Math.min(8000, 1000 * 2 ** n), // a sleeping server needs patience
+  });
   return (
     <div className="mx-auto max-w-5xl">
       <h1 className="mb-3 text-2xl font-bold tracking-tight sm:mb-4 sm:text-3xl">Live cricket, ball by ball</h1>
-      {q.isPending ? <div aria-busy="true" className="space-y-3"><Skeleton className="h-64" /><Skeleton className="h-12" /><SlowHint /></div>
+      {q.isPending ? <MatchLoading />
         : q.isError && !q.data ? <Card><Notice icon={WifiOff} title="Matches didn’t load" action={<Button onClick={() => q.refetch()} busy={q.isFetching}>Try again</Button>}>{errorText(q.error)}</Notice></Card>
           : !q.data?.length ? <Card><Notice icon={RadioTower} title="No matches right now">Check back soon for the next live match.</Notice></Card>
             : q.data.map((m, i) => (i === 0 ? <LiveCard key={m.id} initial={m} /> : (
@@ -37,7 +39,9 @@ function LiveCard({ initial }: { initial: MatchDto }) {
   const last = live.balls.at(-1);
   return (
     <>
+      <MatchChange match={match} />
       <Scoreboard match={match} balls={live.balls} status={live.status} headingLevel={2} />
+      <ConnectionNotice status={live.status} />
       <Link href={`/match/${match.id}`} className={buttonClass('primary', 'mt-3 min-h-12 w-full text-base')}>Follow this match<ArrowRight className="size-5" aria-hidden /></Link>
       {last && <Card title="Last ball" className="mt-3 sm:mt-4"><ol className="-my-2"><BallRow key={last.seq} ball={last} latest /></ol></Card>}
       <ul className="mt-3 divide-y divide-line rounded-2xl border border-line bg-surface sm:mt-4 md:grid md:grid-cols-3 md:divide-x md:divide-y-0">

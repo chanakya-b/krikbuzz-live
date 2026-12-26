@@ -66,9 +66,10 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 700], [412, 780], [
       await box.focus();
       await page.setViewportSize({ width, height: 380 }); // the on-screen keyboard is open
       await expect.poll(() => uncovered('Message')).toBe(true);
-      await box.fill(`Hello from ${width}`);
+      const hello = `Hello from ${width} ${Date.now().toString(36)}`;
+      await box.fill(hello);
       await page.getByRole('button', { name: 'Send message' }).click();
-      await expect(page.getByText(`Hello from ${width}`)).toBeVisible();
+      await expect(page.getByText(hello)).toBeVisible();
       await expect(box).toHaveValue('');
       await expect(box).toBeFocused();
       await page.setViewportSize({ width, height });

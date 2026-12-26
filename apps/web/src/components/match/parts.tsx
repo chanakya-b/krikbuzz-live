@@ -10,14 +10,16 @@ export const Crest = ({ team, side, className }: { team: TeamDto; side: 'A' | 'B
   <span aria-hidden className={cx('grid size-10 shrink-0 place-items-center rounded-xl text-xs font-bold tracking-wide text-white', side === 'A' ? 'bg-side-a' : 'bg-side-b', className)}>{team.short}</span>
 );
 
-const statusText: Record<ConnectionStatus, string> = {
-  live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', recovering: 'Catching up', disconnected: 'Offline',
+/** `finished` is for matches in the history, which have no connection. */
+export type BadgeStatus = ConnectionStatus | 'finished';
+const statusText: Record<BadgeStatus, string> = {
+  live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', recovering: 'Catching up', finished: 'Finished',
 };
-export function LiveBadge({ status, paused }: { status: ConnectionStatus; paused?: boolean }) {
+export function LiveBadge({ status, paused }: { status: BadgeStatus; paused?: boolean }) {
   const live = status === 'live' && !paused;
   return (
     <span role="status" className={cx('inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-semibold', live ? 'border-live/50 text-live-ink' : 'border-line text-muted')}>
-      <span aria-hidden className={cx('size-2 rounded-full', live ? 'animate-beat bg-live' : status === 'disconnected' ? 'bg-muted' : 'animate-beat bg-muted')} />
+      <span aria-hidden className={cx('size-2 rounded-full', live ? 'animate-beat bg-live' : status === 'finished' ? 'bg-muted' : 'animate-beat bg-muted')} />
       {status === 'live' && paused ? 'Paused' : statusText[status]}
     </span>
   );
@@ -46,7 +48,7 @@ export function CommentaryLine({ commentary }: { commentary: CommentaryDto | nul
   const ai = commentary.source === 'ai';
   return (
     <p className="mt-1 animate-arrive text-[15px] leading-snug text-muted">
-      <span title={ai ? 'Written by AI from this ball’s data' : 'Written from a template because no AI model was available'}
+      <span title={ai ? 'Written by AI from this ball’s data' : 'Written from a template because an AI line was not ready'}
         className={cx('mr-1.5 inline-flex items-center gap-1 rounded-md px-1.5 align-[1px] text-xs font-semibold', ai ? 'bg-accent text-on-accent' : 'bg-raised text-muted')}>
         {ai && <Sparkles className="size-3" aria-hidden />}{ai ? 'AI' : 'Auto'}
       </span>
@@ -74,6 +76,7 @@ export function BallRow({ ball, latest }: { ball: BallDto; latest?: boolean }) {
 
 export function chaseText(match: MatchDto): string | null {
   const { state } = match;
+  if (match.id === match.instanceId) return state.result ?? 'Match abandoned';
   if (state.completed) return `${state.result}. The next match starts in a moment.`;
   const card = state.cards[1];
   if (!card || card.target === null) return null;

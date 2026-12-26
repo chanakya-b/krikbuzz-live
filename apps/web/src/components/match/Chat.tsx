@@ -1,17 +1,36 @@
 'use client';
-import { CHAT_MAX, type ChatDto } from '@krikbuzz/shared';
+import { CHAT_MAX, type ChatDto, type MatchDto } from '@krikbuzz/shared';
 import { MessageCircle, Send } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock } from '@/lib/format';
 import { useLive } from '@/lib/live';
 import { Button, buttonClass, Card, cx, InlineError, Notice, Skeleton } from '../ui';
 
-export function Chat({ matchId, compact }: { matchId: string; compact?: boolean }) {
+export function MessageList({ messages }: { messages: ChatDto[] }) {
+  const me = useAuth((s) => s.user?.id);
+  return (
+    <ul className="space-y-3">
+      {messages.map((m) => {
+        const own = m.userId === me;
+        return (
+          <li key={m.id} className={cx('max-w-[85%] animate-arrive', own && 'ml-auto')}>
+            <p className={cx('mb-0.5 text-[13px] text-muted', own && 'text-right')}><span className="font-semibold">{own ? 'You' : m.name}</span> <time dateTime={m.createdAt}>{clock(m.createdAt)}</time></p>
+            <p className={cx('w-fit rounded-2xl px-3.5 py-2 text-[15px] [overflow-wrap:anywhere]', own ? 'ml-auto rounded-tr-md bg-accent text-on-accent' : 'rounded-tl-md bg-raised')}>{m.text}</p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function Chat({ match, compact }: { match: MatchDto; compact?: boolean }) {
   const { user, ready } = useAuth();
-  const messages = useLive((s) => s.chat);
+  const all = useLive((s) => s.chat);
+  // Each match has its own conversation.
+  const messages = useMemo(() => all?.filter((m) => m.cycle === match.cycle) ?? null, [all, match.cycle]);
   const status = useLive((s) => s.status);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +49,7 @@ export function Chat({ matchId, compact }: { matchId: string; compact?: boolean 
     setSending(true);
     setError(null);
     try {
-      const { message } = await api<{ message: ChatDto }>(`/matches/${matchId}/chat`, { method: 'POST', body: { text } });
+      const { message } = await api<{ message: ChatDto }>(`/matches/${match.instanceId}/chat`, { method: 'POST', body: { text } });
       pinned.current = true;
       // The socket normally delivers it first; this covers sending while the socket is down.
       useLive.setState((s) => (s.chat?.some((m) => m.id === message.id) ? s : { chat: [...(s.chat ?? []), message] }));
@@ -45,27 +64,15 @@ export function Chat({ matchId, compact }: { matchId: string; compact?: boolean 
 
   return (
     <Card title="Fan chat" className={cx('flex flex-col', compact ? 'h-[30rem]' : 'h-full lg:h-[36rem]')}
-      action={status !== 'live' && <span role="status" className="text-[13px] text-muted">{status === 'disconnected' ? 'Offline' : 'Connecting'}</span>}>
+      action={status !== 'live' && <span role="status" className="text-[13px] text-muted">{status === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>}>
       <div ref={list} role="log" aria-label="Messages" tabIndex={0} className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1"
         onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
         {messages === null ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 w-3/4" />)}</div>
-          : messages.length === 0 ? <Notice icon={MessageCircle} title="No messages yet">Start the conversation about this match.</Notice> : (
-            <ul className="space-y-3">
-              {messages.map((m) => {
-                const own = m.userId === user?.id;
-                return (
-                  <li key={m.id} className={cx('max-w-[85%] animate-arrive', own && 'ml-auto')}>
-                    <p className={cx('mb-0.5 text-[13px] text-muted', own && 'text-right')}><span className="font-semibold">{own ? 'You' : m.name}</span> <time dateTime={m.createdAt}>{clock(m.createdAt)}</time></p>
-                    <p className={cx('w-fit rounded-2xl px-3.5 py-2 text-[15px] [overflow-wrap:anywhere]', own ? 'ml-auto rounded-tr-md bg-accent text-on-accent' : 'rounded-tl-md bg-raised')}>{m.text}</p>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          : messages.length === 0 ? <Notice icon={MessageCircle} title="No messages yet">Match {match.cycle} has its own chat. Start the conversation.</Notice> : <MessageList messages={messages} />}
       </div>
       <div className="mt-3 border-t border-line pt-3">
         {!ready ? <Skeleton className="h-12" /> : !user ? (
-          <Link href={`/login?next=${encodeURIComponent(`/match/${matchId}?tab=chat`)}`} className={buttonClass('primary', 'w-full')}>Log in to chat</Link>
+          <Link href={`/login?next=${encodeURIComponent(`/match/${match.id}?tab=chat`)}`} className={buttonClass('primary', 'w-full')}>Log in to chat</Link>
         ) : (
           <form onSubmit={send}>
             {error && <div className="mb-2"><InlineError id={`${id}-error`}>{error}</InlineError></div>}

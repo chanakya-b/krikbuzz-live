@@ -105,11 +105,12 @@ export class WebSocketHub {
         count += page.length;
         if (page.length < REPLAY_PAGE) break;
       }
+      // The score goes first, so a client that has seen `replay_complete` is fully up to date.
+      if (match) this.send(client, { type: 'match', match: toMatchDto(match) });
       if (initial) {
         this.send(client, { type: 'replay_complete', lastSeq: client.lastSeq, count });
         initial = false;
       }
-      if (match) this.send(client, { type: 'match', match: toMatchDto(match) });
 
       // Synchronous from here to going live, so no event can slip in between.
       if (this.drain(client)) {
@@ -128,7 +129,11 @@ export class WebSocketHub {
     for (let i = 0; i < queue.length; i++) {
       const e = queue[i]!;
       if (e.type === 'ball') {
-        if (e.seq <= client.lastSeq) continue;
+        if (e.seq <= client.lastSeq) {
+          // The replay already sent this ball, but read the score just before it was bowled.
+          if (e.match) this.send(client, { type: 'match', match: e.match });
+          continue;
+        }
         if (e.seq !== client.lastSeq + 1) {
           client.buffer = queue.slice(i);
           return false;

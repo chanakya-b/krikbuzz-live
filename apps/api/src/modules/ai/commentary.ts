@@ -1,5 +1,6 @@
 import type { BallDto, CommentaryDto } from '@krikbuzz/shared';
 import type { Context } from '../../context';
+import { toBallDto } from '../matches/service';
 import { extractJson, numbersAreGrounded } from './provider';
 
 const WICKET: Record<string, string> = {
@@ -51,7 +52,7 @@ const facts = (b: BallDto) => ({
 });
 
 /** Shots, deliveries and field positions are not recorded, so any mention of them is made up. */
-const INVENTED_DETAIL = /\b(covers?|mid-?\s?(wicket|on|off)|long-?\s?(on|off)|third man|(fine|square) leg|gully|slips?(?! to)|drives?|drove|driven|pull(s|ed)|sweeps?|swept|hook(s|ed)|flick(s|ed)?|punch(es|ed)?|glances?|yorker|bouncer|googly|full toss|spin(s|ning)?|through the (gap|field)|(into|over) the (crowd|stands)|edge[sd]?|crowd|(leg|off) (side|stump)|off the mark|spell|(fifty|half-century|century|milestone|partnership))\b/i;
+const INVENTED_DETAIL = /\b(covers?|mid-?\s?(wicket|on|off)|long-?\s?(on|off)|third man|(fine|square) leg|gully|slips?(?! to)|drives?|drove|driven|pull(s|ed)|sweeps?|swept|hook(s|ed)|flick(s|ed)?|punch(es|ed)?|glances?|yorker|bouncer|googly|full toss|spin(s|ning)?|through the (gap|field)|(into|over) the (crowd|stands)|edge[sd]?|crowd|(leg|off) (side|stump)|down (the )?leg|off the mark|spell|(fifty|half-century|century|milestone|partnership))\b/i;
 /** Larger numbers must be digits, which the grounding check can compare. */
 const SPELLED_NUMBER = /\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/i;
 
@@ -78,16 +79,30 @@ Sound like television commentary, not a report: short, energetic, active. Usuall
 Match the energy to the event: excitement for a four, six or wicket; dry or tense for a dot ball.
 Mention the score only now and then, and do not name both players in every line. Vary the wording and sentence openings between balls.
 Reply with JSON only: {"lines":[{"seq":<seq>,"text":"<line>"}]}`;
-const MAX_BATCH = 12;
-const MAX_WAIT_MS = 20_000;
+/** Normally each ball has its own call. Balls that had to wait for budget share one. */
+const MAX_BATCH = 6;
+const MAX_IN_FLIGHT = 3;
+/** An AI line this late is no longer worth a call. */
+const STALE_MS = 20_000;
+
+interface Entry {
+  ball: BallDto;
+  at: number;
+  /** A line has been published, though a template may still be replaced by AI. */
+  shown: boolean;
+  /** The AI line has won, so a template must not follow it. */
+  ai: boolean;
+  timer?: NodeJS.Timeout;
+}
 
 /**
- * Background commentary. Balls wait here briefly so one model call can cover several, which keeps
- * a never-ending match inside free-tier limits. Every ball ends up with exactly one line.
+ * Background commentary. Every ball has its own entry and its own deadline, so no ball waits on another:
+ * if AI has not answered in time the ball gets a labelled template line, and a later AI line replaces it.
  */
 export class CommentaryQueue {
-  private pending: { ball: BallDto; at: number }[] = [];
-  private busy = false;
+  private entries = new Map<string, Entry>();
+  private waiting: Entry[] = [];
+  private inFlight = 0;
   private lastCall = 0;
   private timer: NodeJS.Timeout | null = null;
   private day = '';
@@ -97,16 +112,23 @@ export class CommentaryQueue {
   constructor(private ctx: Context) {}
 
   enqueue(ball: BallDto) {
-    this.pending.push({ ball, at: Date.now() });
-    this.kick(0);
+    const key = `${ball.matchId}:${ball.seq}`;
+    if (this.closed || this.entries.has(key)) return;
+    const entry: Entry = { ball, at: Date.now(), shown: false, ai: false };
+    this.entries.set(key, entry);
+    if (!this.canUseAi()) return this.fallBack([entry], true);
+    entry.timer = setTimeout(() => this.fallBack([entry]), this.ctx.env.COMMENTARY_FALLBACK_MS);
+    entry.timer.unref();
+    this.waiting.push(entry);
+    this.pump();
   }
 
-  /** Covers balls left without a line by a crash or restart. */
+  /** Covers balls left without a line by a crash. */
   async backfill() {
-    const rows = await this.ctx.prisma.ball.findMany({ where: { commentary: null, timestamp: { lt: new Date(Date.now() - 30_000) } }, orderBy: { seq: 'asc' }, take: 1000 });
-    const balls = rows.map((r) => ({ ...r, timestamp: r.timestamp.toISOString(), commentary: null }) as BallDto);
-    await this.save(balls.map((ball) => ({ ball, text: fallbackCommentary(ball), source: 'fallback' as const })));
-    if (balls.length) this.ctx.logger.info({ count: balls.length }, 'Backfilled commentary');
+    const rows = await this.ctx.prisma.ball.findMany({ where: { commentary: null, timestamp: { lt: new Date() } }, orderBy: { seq: 'asc' }, take: 1000 });
+    const entries = rows.map((r) => ({ ball: toBallDto(r), at: 0, shown: false, ai: false }));
+    await this.saveTemplates(entries);
+    if (rows.length) this.ctx.logger.info({ count: rows.length }, 'Backfilled commentary');
   }
 
   private canUseAi() {
@@ -115,70 +137,97 @@ export class CommentaryQueue {
     return !!this.ctx.ai && !this.ctx.ai.paused && this.callsToday < this.ctx.env.AI_DAILY_LIMIT && this.ctx.hub.viewers() > 0;
   }
 
-  private kick(delay: number) {
-    if (this.closed || this.busy || (this.timer && delay > 0)) return;
+  /** Sends what is ready and sets a timer for the rest. Safe to call at any time. */
+  private pump() {
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.busy = true;
-      this.run()
-        .catch((err) => this.ctx.logger.error({ err: (err as Error).message }, 'Commentary batch failed'))
-        .finally(() => {
-          this.busy = false;
-          if (this.pending.length) this.kick(250);
-        });
-    }, delay);
-    this.timer.unref();
+    this.timer = null;
+    const now = Date.now();
+    const stale = this.waiting.filter((e) => now - e.at > STALE_MS);
+    if (stale.length) {
+      this.waiting = this.waiting.filter((e) => !stale.includes(e));
+      this.fallBack(stale, true);
+    }
+    if (this.closed || !this.waiting.length) return;
+    if (!this.canUseAi()) return this.fallBack(this.waiting.splice(0), true);
+
+    if (this.inFlight >= MAX_IN_FLIGHT) return; // pumped again when a call returns
+    let wait = Math.max(0, this.lastCall + this.ctx.env.AI_MIN_INTERVAL_MS - now);
+    if (wait === 0 && !this.ctx.ai!.availableInBackground) wait = 500;
+    if (wait > 0) {
+      this.timer = setTimeout(() => this.pump(), wait);
+      this.timer.unref();
+      return;
+    }
+    const batch = this.waiting.splice(0, MAX_BATCH);
+    this.lastCall = now;
+    this.callsToday++;
+    this.inFlight++;
+    this.generate(batch)
+      .catch((err) => this.ctx.logger.error({ err: (err as Error).message }, 'Commentary batch failed'))
+      .finally(() => { this.inFlight--; this.pump(); });
+    if (this.waiting.length) this.pump();
   }
 
-  private async run() {
-    if (!this.pending.length) return;
-    if (!this.canUseAi()) {
-      const all = this.pending.splice(0);
-      return this.save(all.map(({ ball }) => ({ ball, text: fallbackCommentary(ball), source: 'fallback' as const })));
-    }
-    const stale = this.pending.filter((p) => Date.now() - p.at > MAX_WAIT_MS);
-    if (stale.length) {
-      this.pending = this.pending.filter((p) => !stale.includes(p));
-      await this.save(stale.map(({ ball }) => ({ ball, text: fallbackCommentary(ball), source: 'fallback' as const })));
-    }
-    if (!this.pending.length || Date.now() - this.lastCall < this.ctx.env.AI_MIN_INTERVAL_MS) return;
-    if (!this.ctx.ai!.availableInBackground) return; // lines wait for budget, up to MAX_WAIT_MS
-
-    const batch = this.pending.splice(0, MAX_BATCH).map((p) => p.ball);
-    this.lastCall = Date.now();
-    this.callsToday++;
+  private async generate(batch: Entry[]) {
     const lines = new Map<number, unknown>();
     try {
-      const raw = await this.ctx.ai!.complete({ system: SYSTEM, user: JSON.stringify(batch.map(facts)), timeoutMs: 10_000, background: true });
+      const raw = await this.ctx.ai!.complete({ system: SYSTEM, user: JSON.stringify(batch.map((e) => facts(e.ball))), timeoutMs: 10_000, background: true });
       const parsed = extractJson(raw) as { lines?: { seq: number; text: unknown }[] };
       for (const l of parsed.lines ?? []) lines.set(l.seq, l.text);
     } catch (err) {
       this.ctx.logger.warn({ err: (err as Error).message }, 'AI commentary failed, using fallback lines');
     }
-    await this.save(batch.map((ball) => {
-      const text = lines.get(ball.seq);
-      if (commentaryMatchesBall(text, ball)) return { ball, text: text.trim(), source: 'ai' as const };
-      if (text !== undefined) this.ctx.logger.info({ seq: ball.seq, text }, 'Replaced an AI line that did not match its ball');
-      return { ball, text: fallbackCommentary(ball), source: 'fallback' as const };
+    const rejected: Entry[] = [];
+    await Promise.all(batch.map(async (e) => {
+      const text = lines.get(e.ball.seq);
+      if (commentaryMatchesBall(text, e.ball)) return this.saveAi(e, text.trim());
+      if (text !== undefined) this.ctx.logger.info({ seq: e.ball.seq, text }, 'Replaced an AI line that did not match its ball');
+      rejected.push(e);
     }));
+    this.fallBack(rejected, true);
   }
 
-  private async save(items: { ball: BallDto; text: string; source: CommentaryDto['source'] }[]) {
+  private async saveAi(e: Entry, text: string) {
+    e.ai = true;
+    this.finish(e);
+    const key = { matchId: e.ball.matchId, ballSeq: e.ball.seq };
+    const data = { text, status: 'generated' as const };
+    await this.ctx.prisma.commentary.upsert({ where: { matchId_ballSeq: key }, create: { ...key, ...data }, update: data });
+    this.publish(e.ball, { text, source: 'ai' });
+  }
+
+  /** Shows a template line now. With `final`, no AI line is coming for these balls. */
+  private fallBack(entries: Entry[], final = false) {
+    if (final) entries.forEach((e) => this.finish(e));
+    this.saveTemplates(entries).catch((err) => this.ctx.logger.error({ err: (err as Error).message }, 'Could not save commentary'));
+  }
+
+  private async saveTemplates(entries: Entry[]) {
+    const items = entries.filter((e) => !e.shown && !e.ai).map((e) => ({ e, text: fallbackCommentary(e.ball) }));
     if (!items.length) return;
+    items.forEach(({ e }) => { e.shown = true; });
     await this.ctx.prisma.commentary.createMany({
       skipDuplicates: true,
-      data: items.map((i) => ({
-        matchId: i.ball.matchId, ballSeq: i.ball.seq, text: i.text, status: i.source === 'ai' ? 'generated' as const : 'fallback' as const,
-      })),
+      data: items.map(({ e, text }) => ({ matchId: e.ball.matchId, ballSeq: e.ball.seq, text, status: 'fallback' as const })),
     });
-    for (const i of items) {
-      this.ctx.bus.publish({ type: 'commentary', matchId: i.ball.matchId, ballSeq: i.ball.seq, commentary: { text: i.text, source: i.source } });
-    }
+    for (const { e, text } of items) if (!e.ai) this.publish(e.ball, { text, source: 'fallback' });
   }
 
-  close() {
+  private publish(ball: BallDto, commentary: CommentaryDto) {
+    this.ctx.bus.publish({ type: 'commentary', matchId: ball.matchId, ballSeq: ball.seq, commentary });
+  }
+
+  private finish(e: Entry) {
+    clearTimeout(e.timer);
+    this.entries.delete(`${e.ball.matchId}:${e.ball.seq}`);
+  }
+
+  /** Leaves no ball without a line. */
+  async close() {
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
+    const left = [...this.entries.values()];
+    left.forEach((e) => this.finish(e));
+    await this.saveTemplates(left).catch(() => {});
   }
 }

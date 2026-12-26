@@ -91,16 +91,18 @@ describe('settling', () => {
     const over = await predict(f, { innings: 2, over: 5, bucket: '0-5' });
     expect([over.status, over.body.error.code]).toEqual([409, 'MATCH_OVER']);
     expect((await board()).find((r: any) => r.userId === f.id).points).toBe(20);
+    const finished = (await api(i).get(M)).body.match.instanceId;
     await bowlN(i, 6);
-    expect((await board()).find((r: any) => r.userId === f.id).points).toBe(20);
-    // The same over can be predicted again in the next play-through.
+    // The next match starts from nothing, and the finished one keeps its table.
+    expect(await board()).toEqual([]);
+    expect((await api(i).get(`/api/matches/${finished}/leaderboard`)).body.leaderboard).toMatchObject([{ userId: f.id, points: 20 }]);
+    // The same over can be predicted again in the new match.
     expect((await predict(f, { innings: 1, over: 9, bucket: '0-5' })).status).toBe(201);
   });
 });
 
 describe('leaderboard', () => {
   it('ranks by points then exact predictions, sharing ranks on ties', async () => {
-    await i.ctx.prisma.prediction.deleteMany();
     const [a, b, c, d] = [await newFan(i, 'Anu'), await newFan(i, 'Bala'), await newFan(i, 'Chitra'), await newFan(i, 'Dev')];
     await predict(a, { innings: 1, over: 1, bucket: '0-5' });
     await predict(b, { innings: 1, over: 1, bucket: '0-5' });

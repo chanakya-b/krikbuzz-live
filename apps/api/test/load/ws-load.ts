@@ -10,7 +10,7 @@ import { freshDatabase } from '../helpers';
 
 const CLIENTS = Number(process.env.CLIENTS ?? 50);
 const SECONDS = Number(process.env.SECONDS ?? 40);
-const INTERVAL = process.env.BALL_INTERVAL_MS ?? '500';
+const INTERVAL = process.env.INTERVAL_MS ?? '500';
 const PORT = 4599;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,7 +18,7 @@ const server = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
   cwd: path.resolve(import.meta.dirname, '../..'), stdio: ['ignore', 'ignore', 'inherit'],
   env: {
     ...process.env, NODE_ENV: 'production', PORT: String(PORT), DATABASE_URL: freshDatabase('load'), LOG_LEVEL: 'error',
-    JWT_SECRET: 'load-test-secret-at-least-32-characters', BALL_INTERVAL_MS: INTERVAL, AI_PROVIDER: '', REDIS_URL: '',
+    JWT_SECRET: 'load-test-secret-at-least-32-characters', SIMULATOR_NORMAL_DELAY_MS: INTERVAL, SIMULATOR_WICKET_DELAY_MS: INTERVAL, AI_PROVIDER: '', REDIS_URL: '',
   },
 });
 process.on('exit', () => server.kill());

@@ -2,8 +2,7 @@
 import { currentCard, formatOvers, type BallDto, type MatchDto } from '@krikbuzz/shared';
 import { MapPin } from 'lucide-react';
 import { teamOf } from '@/lib/format';
-import type { ConnectionStatus } from '@/lib/live';
-import { BallChip, chaseText, Crest, LiveBadge } from './parts';
+import { BallChip, chaseText, Crest, LiveBadge, type BadgeStatus } from './parts';
 
 const Stat = ({ label, value }: { label: string; value: string }) => (
   <div className="flex items-baseline gap-1.5 sm:block"><dt className="text-[13px] text-muted">{label}</dt><dd className="font-semibold tabular-nums sm:text-lg">{value}</dd></div>
@@ -16,7 +15,7 @@ export function overInView(match: MatchDto, balls: BallDto[]) {
   return { over: last.overNumber, balls: balls.filter((b) => b.innings === last.innings && b.overNumber === last.overNumber) };
 }
 
-export function Scoreboard({ match, balls, status, headingLevel = 1 }: { match: MatchDto; balls: BallDto[]; status: ConnectionStatus; headingLevel?: 1 | 2 }) {
+export function Scoreboard({ match, balls, status, headingLevel = 1 }: { match: MatchDto; balls: BallDto[]; status: BadgeStatus; headingLevel?: 1 | 2 }) {
   const { state, score } = match;
   const card = currentCard(state);
   const team = teamOf(match, card);
@@ -31,7 +30,7 @@ export function Scoreboard({ match, balls, status, headingLevel = 1 }: { match: 
       <div className="flex items-start justify-between gap-3 px-4 pt-3.5 sm:px-6 sm:pt-5">
         <div className="min-w-0">
           <Heading className="text-[15px] font-semibold leading-snug sm:text-lg">{match.teamA} v {match.teamB}</Heading>
-          <p className="mt-0.5 flex items-start gap-1 text-[13px] text-muted"><MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden />{match.format}, {match.venue}</p>
+          <p className="mt-0.5 flex items-start gap-1 text-[13px] text-muted"><MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden />Match {match.cycle}, {match.format}, {match.venue}</p>
         </div>
         <LiveBadge status={status} paused={match.simulator === 'stopped'} />
       </div>
@@ -60,7 +59,7 @@ export function Scoreboard({ match, balls, status, headingLevel = 1 }: { match: 
           {state.innings === 2 && <span className="font-normal text-muted">. {teamOf(match, first).short} made {first.runs}/{first.wickets} ({formatOvers(first.legalBalls)})</span>}
         </p>
         <div className="mt-2.5 flex items-center gap-3">
-          <span className="shrink-0 text-[13px] text-muted">{over ? `Over ${over.over}` : 'First over next'}</span>
+          <span className="shrink-0 text-[13px] text-muted">{over ? `Over ${over.over}` : status === 'finished' ? 'Last over not kept' : 'First over next'}</span>
           <ol className="no-scrollbar flex min-h-8 gap-1.5 overflow-x-auto" aria-label="Balls this over">
             {over?.balls.map((b, i) => <li key={b.seq}><BallChip ball={b} fresh={i === over.balls.length - 1} /></li>)}
           </ol>
@@ -72,7 +71,7 @@ export function Scoreboard({ match, balls, status, headingLevel = 1 }: { match: 
 }
 
 /** One line of score, for phone screens where a conversation needs the room. */
-export function ScoreStrip({ match, status }: { match: MatchDto; status: ConnectionStatus }) {
+export function ScoreStrip({ match, status }: { match: MatchDto; status: BadgeStatus }) {
   const { score, state } = match;
   const card = currentCard(state);
   const need = state.completed ? state.result : card.target === null ? `Run rate ${score.runRate.toFixed(2)}` : `Need ${card.target - card.runs} from ${120 - card.legalBalls}`;

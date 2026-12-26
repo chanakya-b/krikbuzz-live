@@ -5,13 +5,15 @@ import {
 } from '@krikbuzz/shared';
 import type { Context } from '../../context';
 import { HttpError, notFound } from '../../middleware/errors';
+import { closeInstance, openInstance } from '../matches/instances';
 import { squadsFor, stateOf, toBallDto, toMatchDto } from '../matches/service';
 
 type Tx = Prisma.TransactionClient;
 type BallEvent = Extract<ServerEvent, { type: 'ball' }>;
-export type RecordResult = BallEvent | 'stopped' | 'not_owner';
+export interface Tick { state: 'bowled' | 'waiting' | 'stopped' | 'not_owner'; nextBallAt: number }
 const asJson = (v: unknown) => v as Prisma.InputJsonValue;
-export const LEASE_MS = 6000;
+/** How long past the next ball's due time a silent simulator keeps its claim. */
+export const LEASE_GRACE_MS = 4000;
 
 /** Every writer takes this lock first, so sequence order, commit order and prediction cut-offs agree. */
 export async function lockMatch(tx: Tx, id: string, mode: 'UPDATE' | 'SHARE'): Promise<Match> {
@@ -33,11 +35,26 @@ export class BallService {
     return run;
   }
 
-  /** With `owner`, behaves as a simulator tick: honours the stop switch and the single-simulator lease. */
-  bowl(matchId: string, opts: { owner?: string; outcome?: SimulateInput['outcome'] } = {}): Promise<RecordResult> {
+  /** Bowls now, whatever the simulator is doing. */
+  async bowl(matchId: string, opts: { outcome?: SimulateInput['outcome'] } = {}): Promise<BallEvent> {
+    return (await this.record(matchId, opts)) as BallEvent;
+  }
+
+  /** One simulator attempt. Bowls only if this simulator holds the lease and the next ball is due. */
+  async tick(matchId: string, owner: string): Promise<Tick> {
+    const out = await this.record(matchId, { owner });
+    return 'state' in out ? out : { state: 'bowled', nextBallAt: this.dueAfter(out.ball.isWicket, Date.parse(out.ball.timestamp)) };
+  }
+
+  /** The pause is counted from the moment a ball was bowled, and is longer after a wicket. */
+  private dueAfter(wicket: boolean, at: number) {
+    return at + (wicket ? this.ctx.env.SIMULATOR_WICKET_DELAY_MS : this.ctx.env.SIMULATOR_NORMAL_DELAY_MS);
+  }
+
+  private record(matchId: string, opts: { owner?: string; outcome?: SimulateInput['outcome'] }): Promise<BallEvent | Tick> {
     return this.exclusive(async () => {
       const out = await this.ctx.prisma.$transaction((tx) => this.persist(tx, matchId, opts), { maxWait: 5000, timeout: 10_000 });
-      if (typeof out === 'string') return out;
+      if (!('events' in out)) return out;
       // Only committed balls are ever announced.
       for (const e of out.events) this.ctx.bus.publish(e);
       const event = out.events[0] as BallEvent;
@@ -51,12 +68,12 @@ export class BallService {
   private async persist(tx: Tx, matchId: string, opts: { owner?: string; outcome?: SimulateInput['outcome'] }) {
     const m = await lockMatch(tx, matchId, 'UPDATE');
     const now = new Date();
-    const lease: Prisma.MatchUpdateInput = {};
+    const due = m.nextBallAt?.getTime() ?? 0;
     if (opts.owner) {
-      if (m.simulator !== 'running') return 'stopped' as const;
-      if (m.simulatorOwner !== opts.owner && m.simulatorLease && m.simulatorLease > now) return 'not_owner' as const;
-      lease.simulatorOwner = opts.owner;
-      lease.simulatorLease = new Date(now.getTime() + LEASE_MS);
+      const refuse = (state: Tick['state']): Tick => ({ state, nextBallAt: due });
+      if (m.simulator !== 'running') return refuse('stopped');
+      if (m.simulatorOwner !== opts.owner && m.simulatorLease && m.simulatorLease > now) return refuse('not_owner');
+      if (due > now.getTime()) return refuse('waiting');
     }
     const squads = squadsFor(m);
     let state = stateOf(m);
@@ -67,15 +84,19 @@ export class BallService {
 
     const delivery = opts.outcome ? forced(opts.outcome, state.freeHit) : generateDelivery(state, randomForBall(m.seed, seq));
     const r = applyDelivery(state, delivery, squads);
+    const nextBallAt = this.dueAfter(r.ball.isWicket, now.getTime());
     const ball = await tx.ball.create({ data: { ...r.ball, matchId, seq, timestamp: now } });
     const updated = await tx.match.update({
       where: { id: matchId },
       data: {
-        ...lease, lastSeq: seq, lastBallAt: now, cycle, state: asJson(r.state), currentInnings: r.state.innings,
+        ...(opts.owner && { simulatorOwner: opts.owner, simulatorLease: new Date(nextBallAt + LEASE_GRACE_MS) }),
+        lastSeq: seq, lastBallAt: now, nextBallAt: new Date(nextBallAt), cycle, state: asJson(r.state), currentInnings: r.state.innings,
         status: r.matchCompleted ? 'completed' : 'live',
         ...(newCycle && { cycleStartSeq: seq }),
       },
     });
+    if (newCycle) await openInstance(tx, matchId, cycle, seq, now);
+    if (r.matchCompleted) await closeInstance(tx, updated, r.state, seq, now);
     const card = r.state.cards[r.ball.innings - 1]!;
     const totals = {
       battingTeam: card.battingSide === 'A' ? m.teamA : m.teamB,
@@ -111,13 +132,15 @@ export class BallService {
     return { events, inningsCompleted: r.inningsCompleted, newCycle };
   }
 
-  /** Abandons the current play-through and starts the next. Sequence numbers keep rising. */
+  /** Starts a new match, abandoning the current one if it is unfinished. Sequence numbers keep rising. */
   reset(matchId: string) {
     return this.exclusive(async () => {
       const updated = await this.ctx.prisma.$transaction(async (tx) => {
         const m = await lockMatch(tx, matchId, 'UPDATE');
         await tx.prediction.updateMany({ where: { matchId, cycle: m.cycle, status: 'pending' }, data: { status: 'void' } });
+        await closeInstance(tx, m, stateOf(m), m.lastSeq);
         const state = createMatch(m.cycle + 1, squadsFor(m));
+        await openInstance(tx, matchId, state.cycle, m.lastSeq + 1);
         return tx.match.update({
           where: { id: matchId },
           data: { cycle: state.cycle, cycleStartSeq: m.lastSeq + 1, state: asJson(state), currentInnings: 1, status: 'live' },

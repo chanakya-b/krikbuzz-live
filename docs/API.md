@@ -16,19 +16,22 @@ Errors always look like this, with `fields` present for validation errors:
 | `GET /auth/me` | User | `200 {user}` | 401 |
 | `GET /matches` | Public | `200 {matches}` | |
 | `GET /matches/:id` | Public | `200 {match}` | 404 |
+| `GET /matches/:id/history` | Public | `200 {matches}`, newest first | 404 |
 | `GET /matches/:id/balls?since=` | Public | `200 {balls}` | 400, 404 |
 | `POST /matches/:id/predictions` | User | `201 {prediction}` | 400, 409 `PREDICTION_LOCKED`, `DUPLICATE_PREDICTION`, `MATCH_OVER` |
 | `GET /matches/:id/predictions/me` | User | `200 {predictions}` | 401 |
 | `GET /matches/:id/leaderboard` | Public | `200 {leaderboard}` | 404 |
 | `GET /matches/:id/chat` | Public | `200 {messages}`, latest 50 | 404 |
-| `POST /matches/:id/chat` | User | `201 {message}` | 400, 422 `MESSAGE_REJECTED`, 429 |
+| `POST /matches/:id/chat` | User | `201 {message}` | 400, 409 `MATCH_OVER`, 422 `MESSAGE_REJECTED`, 429 |
 | `POST /matches/:id/ask` | Public | `200 {answer, source}` | 400, 429 after 20 a minute |
 | `GET /matches/:id/summaries` | Public | `200 {summaries}`, latest 2 | 404 |
 | `POST /matches/:id/simulate` | Admin | `200 {action, simulator, seqs, match}` | 401, 403, 409 |
 
 ## Details
 
-**Balls.** Returns stored balls with `seq` greater than `since`, ascending. Without `since`, returns everything stored. Use `match.cycleStartSeq - 1` to get just the current play-through.
+**Match ids.** `demo` always means the live match. `match.instanceId` names it exactly, for example `demo-13`, and that id works in every `/matches/:id` route except `simulate`. Finished matches can be read but not changed: chat and predictions return `409 MATCH_OVER`. `GET /matches/:id/history` lists the latest 20 finished matches.
+
+**Balls.** Returns stored balls with `seq` greater than `since`, ascending. Without `since`, returns everything stored. Use `match.cycleStartSeq - 1` to get just the current match.
 
 **Over numbers** run from 1 to 20: over 5 is the fifth over. `ballNumber` is the legal ball being attempted, so a wide repeats it. Scores use completed-over notation: `4.3`, then `5.0`.
 
@@ -56,8 +59,8 @@ Errors always look like this, with `fields` present for validation errors:
 | `ball` | `seq`, `ball`, and on live balls `match`, the full state after it |
 | `replay_complete` | History sent; `count`, `lastSeq` |
 | `match` | Full match state |
-| `commentary` | `ballSeq`, `commentary: {text, source}` where source is `ai` or `fallback` |
-| `chat` | `message` |
+| `commentary` | `ballSeq`, `commentary: {text, source}` where source is `ai` or `fallback`. A second event for the same ball replaces its line |
+| `chat` | `message`, with the `cycle` it belongs to |
 | `over_complete` | `innings`, `over`, `runs`, `bucket`. Predictions are settled |
 | `summary` | Innings overview and three highlights |
 | `pong` | Reply to `{"type":"ping"}` |
@@ -65,5 +68,7 @@ Errors always look like this, with `fields` present for validation errors:
 ```json
 { "type": "ball", "seq": 106, "matchId": "demo", "ball": { "innings": 1, "overNumber": 5, "ballNumber": 3, "batter": "...", "bowler": "...", "batterRuns": 4, "totalRuns": 4, "isWicket": false } }
 ```
+
+The stream is for the live match, so subscribe with `matchId=demo`. It carries on across matches.
 
 Close codes: `4400` invalid parameters, `4404` unknown match, `1012` server restarting (reconnect).

@@ -7,6 +7,7 @@ import { askMatch } from '../ai/ask';
 import { matchFacts } from '../ai/facts';
 import { toSummaryDto } from '../ai/summary';
 import { leaderboard } from '../leaderboard/service';
+import { history, resolveMatch } from './instances';
 import { ballsSince, getMatch, toMatchDto } from './service';
 
 export function matchRoutes(ctx: Context) {
@@ -18,7 +19,12 @@ export function matchRoutes(ctx: Context) {
   });
 
   r.get('/:id', async (req, res) => {
-    res.json({ match: toMatchDto(await getMatch(ctx.prisma, req.params.id)) });
+    res.json({ match: (await resolveMatch(ctx.prisma, req.params.id)).view });
+  });
+
+  r.get('/:id/history', async (req, res) => {
+    const { match } = await resolveMatch(ctx.prisma, req.params.id);
+    res.json({ matches: await history(ctx.prisma, match, 20) });
   });
 
   r.get('/:id/balls', async (req, res) => {
@@ -26,20 +32,20 @@ export function matchRoutes(ctx: Context) {
     if (raw !== undefined && (typeof raw !== 'string' || !/^\d{1,9}$/.test(raw))) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'since must be a non-negative integer.', { since: 'Must be a non-negative integer' });
     }
-    const match = await getMatch(ctx.prisma, req.params.id);
-    res.json({ balls: await ballsSince(ctx.prisma, match.id, Number(raw ?? 0)) });
+    const { match, cycle } = await resolveMatch(ctx.prisma, req.params.id);
+    // `demo` is one unbroken stream across matches, which is what lets a client catch up over a match change.
+    const only = req.params.id === match.id ? undefined : cycle;
+    res.json({ balls: await ballsSince(ctx.prisma, match.id, Number(raw ?? 0), undefined, only) });
   });
 
   r.get('/:id/leaderboard', async (req, res) => {
-    const match = await getMatch(ctx.prisma, req.params.id);
-    res.json({ leaderboard: await leaderboard(ctx.prisma, match.id) });
+    const { match, cycle } = await resolveMatch(ctx.prisma, req.params.id);
+    res.json({ leaderboard: await leaderboard(ctx.prisma, match.id, cycle) });
   });
 
   r.get('/:id/summaries', async (req, res) => {
-    const match = await getMatch(ctx.prisma, req.params.id);
-    const rows = await ctx.prisma.inningsSummary.findMany({
-      where: { matchId: match.id }, orderBy: [{ cycle: 'desc' }, { innings: 'desc' }], take: 2,
-    });
+    const { match, cycle } = await resolveMatch(ctx.prisma, req.params.id);
+    const rows = await ctx.prisma.inningsSummary.findMany({ where: { matchId: match.id, cycle }, orderBy: { innings: 'desc' } });
     res.json({ summaries: rows.map(toSummaryDto) });
   });
 
@@ -50,9 +56,9 @@ export function matchRoutes(ctx: Context) {
       res.setHeader('Retry-After', Math.ceil(limit.retryAfterMs / 1000));
       throw new HttpError(429, 'RATE_LIMITED', 'Too many questions at once. Try again in a minute.');
     }
-    const match = toMatchDto(await getMatch(ctx.prisma, req.params.id));
-    const balls = await ballsSince(ctx.prisma, match.id, match.cycleStartSeq - 1);
-    res.json(await askMatch(question, matchFacts(match, balls), ctx.ai));
+    const { match, cycle, view } = await resolveMatch(ctx.prisma, req.params.id);
+    const balls = await ballsSince(ctx.prisma, match.id, view.cycleStartSeq - 1, undefined, cycle);
+    res.json(await askMatch(question, matchFacts(view, balls), ctx.ai));
   });
 
   r.post('/:id/simulate', requireAuth(ctx), requireRole('admin'), async (req, res) => {
@@ -69,8 +75,7 @@ export function matchRoutes(ctx: Context) {
       await ctx.balls.reset(id);
     } else {
       for (let i = 0; i < count; i++) {
-        const event = await ctx.balls.bowl(id, { outcome });
-        if (typeof event !== 'string') seqs.push(event.seq);
+        seqs.push((await ctx.balls.bowl(id, { outcome })).seq);
       }
     }
     const match = toMatchDto(await getMatch(ctx.prisma, id));

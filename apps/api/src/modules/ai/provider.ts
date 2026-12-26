@@ -9,7 +9,7 @@ export interface CompletionRequest {
   background?: boolean;
 }
 export interface AiProvider {
-  /** False while the provider is paused or this minute's request budget is spent. */
+  /** False while every model is paused or this minute's request budget is spent. */
   readonly available: boolean;
   /** False while the provider is paused. Background work can wait for budget, but not for this. */
   readonly paused: boolean;
@@ -27,6 +27,8 @@ const DEFAULTS = {
 };
 const MAX_FAILURES = 3;
 const COOL_DOWN_MS = 60_000;
+/** Most answers take one to two seconds. Past this, a second model is likely to be quicker than waiting. */
+const HEDGE_MS = 2500;
 
 export function extractJson(text: string): unknown {
   const body = text.replace(/^\s*```(?:json)?|```\s*$/g, '').trim();
@@ -42,55 +44,74 @@ export function createProvider(env: Env): AiProvider | null {
   const model = env.AI_MODEL ?? DEFAULTS[kind].model;
   const fallback = env.AI_FALLBACK_MODEL ?? DEFAULTS[kind].fallback;
   const base = (env.AI_BASE_URL ?? DEFAULTS[kind].base).replace(/\/$/, '');
-  let failures = 0;
-  let openUntil = 0;
   const limit = env.AI_REQUESTS_PER_MINUTE;
-  const backgroundLimit = Math.max(1, Math.floor(limit / 2));
-  let recent: { at: number; background: boolean }[] = [];
   /** Background work has its own cap, so it can neither crowd out people nor be starved by them. */
-  const hasBudget = (background: boolean) => {
-    const cutoff = Date.now() - 60_000;
-    recent = recent.filter((r) => r.at > cutoff);
-    return recent.length < limit && (!background || recent.filter((r) => r.background).length < backgroundLimit);
-  };
-  const isPaused = () => Date.now() < openUntil;
-
+  const backgroundLimit = Math.max(1, Math.floor(limit * 0.6));
   const call = kind === 'gemini' ? gemini : openai;
-  /** A busy or rate-limited model gets one quick retry on a second model, which has its own quota. */
-  const attempt = async (req: CompletionRequest) => {
-    try {
-      return await call(base, model, key, req);
-    } catch (err) {
-      const status = (err as { status?: number }).status ?? 0;
-      if (!fallback || fallback === model || !(status === 429 || status >= 500)) throw err;
-      logger.info({ status, model, fallback }, 'AI model busy, trying the fallback model');
-      return call(base, fallback, key, req);
-    }
+
+  /** Providers count requests per model, so each model has its own budget and its own circuit breaker. */
+  interface Model { name: string; calls: { at: number; background: boolean }[]; failures: number; pausedUntil: number }
+  const models: Model[] = [...new Set([model, fallback])].filter((m) => m !== undefined).map((name) => ({ name, calls: [], failures: 0, pausedUntil: 0 }));
+  const isPaused = (m: Model) => Date.now() < m.pausedUntil;
+  const usable = (m: Model, background: boolean) => {
+    const cutoff = Date.now() - 60_000;
+    m.calls = m.calls.filter((c) => c.at > cutoff);
+    return !isPaused(m) && m.calls.length < limit && (!background || m.calls.filter((c) => c.background).length < backgroundLimit);
   };
-  logger.info({ provider: kind, model, fallback }, 'AI provider configured');
-  return {
-    get paused() { return isPaused(); },
-    get available() { return !isPaused() && hasBudget(false); },
-    get availableInBackground() { return !isPaused() && hasBudget(true); },
-    async complete(req) {
-      if (isPaused() || !hasBudget(!!req.background)) throw new Error('AI request budget is spent for now');
-      recent.push({ at: Date.now(), background: !!req.background });
-      try {
-        const text = await attempt(req);
-        failures = 0;
-        return text;
-      } catch (err) {
-        if (err instanceof AiBlockedError) throw err;
-        const { status, retryAfterMs } = err as { status?: number; retryAfterMs?: number };
-        const rateLimited = status === 429;
-        if (rateLimited || ++failures >= MAX_FAILURES) {
-          failures = 0;
-          const pauseMs = rateLimited && retryAfterMs ? Math.min(Math.max(retryAfterMs, 1000), 10 * COOL_DOWN_MS) : COOL_DOWN_MS;
-          openUntil = Date.now() + pauseMs;
-          logger.warn({ pauseMs, rateLimited }, 'AI provider paused');
-        }
-        throw err;
+  /** The least used model that may be called now. Ties go to the main one. */
+  const pick = (background: boolean, except?: Model) =>
+    models.filter((m) => m !== except && usable(m, background)).sort((a, b) => a.calls.length - b.calls.length)[0];
+
+  async function use(m: Model, req: CompletionRequest) {
+    m.calls.push({ at: Date.now(), background: !!req.background });
+    try {
+      const text = await call(base, m.name, key!, req);
+      m.failures = 0;
+      return text;
+    } catch (err) {
+      if (err instanceof AiBlockedError) throw err;
+      const { status, retryAfterMs } = err as { status?: number; retryAfterMs?: number };
+      const rateLimited = status === 429;
+      if (rateLimited || ++m.failures >= MAX_FAILURES) {
+        m.failures = 0;
+        const pauseMs = rateLimited && retryAfterMs ? Math.min(Math.max(retryAfterMs, 1000), 10 * COOL_DOWN_MS) : COOL_DOWN_MS;
+        m.pausedUntil = Date.now() + pauseMs;
+        logger.warn({ model: m.name, pauseMs, rateLimited }, 'AI model paused');
       }
+      throw err;
+    }
+  }
+
+  logger.info({ provider: kind, models: models.map((m) => m.name) }, 'AI provider configured');
+  return {
+    get paused() { return models.every(isPaused); },
+    get available() { return !!pick(false); },
+    get availableInBackground() { return !!pick(true); },
+    /** Asks one model, and a second if the first fails or is slow. The first good answer wins. */
+    async complete(req) {
+      const first = pick(!!req.background);
+      if (!first) throw new Error('AI request budget is spent for now');
+      let hedge: NodeJS.Timeout | undefined;
+      return new Promise<string>((resolve, reject) => {
+        let open = 0;
+        let second: Model | undefined;
+        const run = (m: Model) => {
+          open++;
+          use(m, req).then(resolve, (err) => {
+            open--;
+            if (err instanceof AiBlockedError) return reject(err);
+            if (!startSecond() && open === 0) reject(err);
+          });
+        };
+        const startSecond = () => {
+          if (second) return false;
+          second = pick(!!req.background, first);
+          if (second) run(second);
+          return !!second;
+        };
+        hedge = setTimeout(startSecond, HEDGE_MS);
+        run(first);
+      }).finally(() => clearTimeout(hedge));
     },
   };
 }

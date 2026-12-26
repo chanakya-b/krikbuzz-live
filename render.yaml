@@ -6,7 +6,8 @@ services:
     plan: free
     region: singapore
     buildCommand: npm install -g pnpm@10.34.10 && pnpm install --frozen-lockfile --prod=false && pnpm build:api
-    startCommand: pnpm db:migrate && pnpm start:api
+    # One process, no package manager: launching tools took most of the cold start.
+    startCommand: node scripts/start-api.mjs
     healthCheckPath: /api/health
     numInstances: 1
     envVars:

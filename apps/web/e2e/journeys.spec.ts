@@ -114,7 +114,7 @@ test('after the socket drops, the page says so, reconnects and has every ball ex
   await expect(score.getByText('Live', { exact: true })).toBeVisible();
   refuse = true;
   await socket!.close();
-  await expect(score.getByText('Reconnecting')).toBeVisible();
+  await expect(page.getByText('Connection lost — reconnecting')).toBeVisible();
   await page.waitForTimeout(2500);
   refuse = false;
   await expect(score.getByText('Live', { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -128,18 +128,47 @@ test('after the socket drops, the page says so, reconnects and has every ball ex
   expect(start).toBeGreaterThanOrEqual(0);
 });
 
-test('an unreachable API shows an error that can be retried', async ({ page }) => {
+test('losing the network keeps the score on screen, and coming back needs no button', async ({ page, context }) => {
+  await page.goto('/match/demo?tab=commentary');
+  const score = page.getByRole('region', { name: 'Score', exact: true });
+  await expect(score.getByText('Live', { exact: true })).toBeVisible();
+  const before = (await (await fetch(`${API}/matches/demo`)).json()).match.lastSeq;
+  await context.setOffline(true);
+  await expect(page.getByText('Connection lost — reconnecting')).toBeVisible({ timeout: 3000 });
+  await expect(score.getByText(/\d+\/\d+/).first()).toBeVisible();
+  const frozen = await score.getByText(/^\d+\/\d+$/).first().innerText();
+  await page.waitForTimeout(5000);
+  expect(await score.getByText(/^\d+\/\d+$/).first().innerText()).toBe(frozen);
+  await context.setOffline(false);
+  await expect(page.getByText('Connection lost — reconnecting')).toHaveCount(0, { timeout: 5000 });
+  await expect(score.getByText('Live', { exact: true })).toBeVisible();
+  expect((await (await fetch(`${API}/matches/demo`)).json()).match.lastSeq).toBeGreaterThan(before + 2);
+  // Every ball of the match so far is listed once, in order.
+  await expect(async () => {
+    const { match } = await (await fetch(`${API}/matches/demo`)).json();
+    const { balls } = await (await fetch(`${API}/matches/demo/balls?since=${match.cycleStartSeq - 1}`)).json();
+    const line = (b: any) => `${b.inningsRuns}/${b.inningsWickets} (${Math.floor(b.inningsLegalBalls / 6)}.${b.inningsLegalBalls % 6})`;
+    const shown = await page.locator('main section section ol li').evaluateAll((els) => els.map((e) => e.querySelector('p')!.textContent!.match(/\d+\/\d+ \(\d+\.\d\)/)![0]));
+    expect(shown).toEqual(balls.map(line).reverse().slice(0, 30));
+  }).toPass({ timeout: 8000 });
+});
+
+test('a sleeping server is explained, and the match appears by itself once it wakes', async ({ page }) => {
   await page.route(`${API}/**`, (r) => r.abort());
-  await page.goto('/match/demo');
-  await expect(page.getByText('The match didn’t load')).toBeVisible();
+  for (const path of ['/', '/match/demo']) {
+    await page.goto(path);
+    await expect(page.getByText('Waking up live match server')).toBeVisible();
+  }
+  await expect(page.getByRole('link', { name: 'Log in' }).first()).toBeVisible(); // the rest of the site still works
   await page.unroute(`${API}/**`);
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Live', { exact: true })).toBeVisible({ timeout: 15_000 });
 });
 
 test('unknown matches and pages are explained', async ({ page }) => {
-  await page.goto('/match/none');
-  await expect(page.getByText('Match not found')).toBeVisible();
+  for (const id of ['none', 'demo-99999']) {
+    await page.goto(`/match/${id}`);
+    await expect(page.getByText('Match not found')).toBeVisible();
+  }
   await page.goto('/nowhere');
   await expect(page.getByText('Page not found')).toBeVisible();
 });

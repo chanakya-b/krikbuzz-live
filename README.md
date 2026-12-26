@@ -4,7 +4,7 @@ A mobile-first cricket match centre: live scores over WebSocket, ball-by-ball co
 
 **Live demo: https://krikbuzz-live-nu-rust.vercel.app**
 
-The API runs on a free server that sleeps when idle. If the page says the server is waking up, give it about a minute.
+The API runs on a free server that sleeps when idle. The page then says "Waking up live match server" and loads by itself, usually within a minute.
 
 A demo match is always being played. Start the app and it is live, with no setup and no cricket data provider. Teams and players are fictional.
 
@@ -18,12 +18,13 @@ A demo match is always being played. Start the app and it is live, with no setup
 
 ## Features
 
-- **Live feed.** A ball every 2.5 seconds, stored before it is broadcast, numbered without gaps.
-- **Reliable realtime.** Native WebSocket. Reconnect with `since` and receive exactly what you missed, once, in order.
+- **Live feed.** A ball every 4 seconds, and 8 seconds after a wicket. Each is stored before it is broadcast and numbered without gaps.
+- **Reliable realtime.** Native WebSocket. If the network drops, the score stays on screen and the app reconnects by itself, then receives exactly the balls it missed, once, in order.
+- **One match after another.** Every match has its own chat, leaderboard, predictions and commentary. Finished matches stay readable at `/match/demo-12`.
 - **Correct scoring.** Wides, no-balls and free hits, byes, run-outs, strike rotation, maidens, bowling limits, targets and ties.
 - **Predictions.** Runs in the next over: 10 points for the right range, 3 for one range away. The server locks each over on its first delivery.
 - **Fan chat.** Live, limited to 5 messages in any 10 seconds, moderated before anything is stored.
-- **AI.** Batched commentary, chat moderation, grounded match answers and innings summaries. Everything works without an API key, using fallbacks that are labelled as such.
+- **AI.** Ball commentary, chat moderation, grounded match answers and innings summaries. Everything works without an API key, using fallbacks that are labelled as such.
 - **Interface.** Light and dark themes, 320 px to desktop, keyboard accessible.
 
 ## Run it locally
@@ -56,8 +57,10 @@ To use your own PostgreSQL, set `DATABASE_URL` in `.env` and skip `pnpm db:start
 | `AI_API_KEY` | Your key. Never commit it |
 | `AI_MODEL`, `AI_FALLBACK_MODEL` | Optional. Gemini defaults to `gemini-3.1-flash-lite`, then `gemini-flash-lite-latest` |
 | `AI_BASE_URL` | For OpenAI-compatible providers |
-| `AI_REQUESTS_PER_MINUTE` | Total budget, default 14. Gemini's free tier allows 15 |
-| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget, default every 10 s and 400 calls a day |
+| `AI_REQUESTS_PER_MINUTE` | Budget for each model, default 14. Gemini's free tier allows 15 |
+| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget, default at most one call a second and 800 a day |
+| `COMMENTARY_FALLBACK_MS` | How long a ball waits for its AI line before a template line stands in, default 4000 |
+| `SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS` | Pause before the next ball, default 4000, and 8000 after a wicket |
 
 Commentary marked **AI** came from the model; **Auto** came from templates. See [Architecture](docs/ARCHITECTURE.md#ai) for how output is checked.
 
@@ -90,7 +93,7 @@ docs              Audit, roadmap, status, architecture, API, testing, deployment
 ## Known limitations
 
 - Only the demo match exists. There is no feed of real matches.
-- Older demo balls are deleted: the latest 10 play-throughs (about 2 hours) are kept. Predictions and points are kept.
+- Ball-by-ball records of the latest 100 matches are kept (`RETAIN_CYCLES`). Results, scorecards, chat, predictions and points are kept for good.
 - Without Redis, a second API instance still receives every ball, but not chat or commentary events until the client reconnects.
 - Rule-based moderation, used when no AI provider is available, misses subtle abuse and can block harmless messages that contain links or long numbers.
 - The login token is kept in `localStorage`, so it would be exposed by a cross-site scripting flaw.

@@ -13,7 +13,7 @@ export function toMatchDto(m: Match): MatchDto {
   const card = currentCard(state);
   const rrr = requiredRunRate(card);
   return {
-    id: m.id, title: m.title, teamA: m.teamA, teamB: m.teamB,
+    id: m.id, instanceId: `${m.id}-${m.cycle}`, title: m.title, teamA: m.teamA, teamB: m.teamB,
     teams: { A: { name: m.teamA, short: m.teamAShort }, B: { name: m.teamB, short: m.teamBShort } },
     status: m.status, format: m.format, venue: m.venue,
     currentInnings: m.currentInnings, cycle: m.cycle, cycleStartSeq: m.cycleStartSeq, lastSeq: m.lastSeq,
@@ -46,9 +46,9 @@ export async function getMatch(prisma: PrismaClient, id: string): Promise<Match>
   return m;
 }
 
-export async function ballsSince(prisma: PrismaClient, matchId: string, since: number, take?: number): Promise<BallDto[]> {
+export async function ballsSince(prisma: PrismaClient, matchId: string, since: number, take?: number, cycle?: number): Promise<BallDto[]> {
   const rows = await prisma.ball.findMany({
-    where: { matchId, seq: { gt: since } }, orderBy: { seq: 'asc' }, include: { commentary: true }, take,
+    where: { matchId, seq: { gt: since }, cycle }, orderBy: { seq: 'asc' }, include: { commentary: true }, take,
   });
   return rows.map(toBallDto);
 }

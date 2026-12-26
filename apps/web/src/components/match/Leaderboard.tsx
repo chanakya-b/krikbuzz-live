@@ -8,7 +8,8 @@ import { useAuth } from '@/lib/auth';
 import { useLive } from '@/lib/live';
 import { Button, Card, cx, Notice, Skeleton } from '../ui';
 
-export function Leaderboard({ matchId }: { matchId: string }) {
+/** `matchId` names one match, such as demo-13, so tables never mix. */
+export function Leaderboard({ matchId, finished }: { matchId: string; finished?: boolean }) {
   const me = useAuth((s) => s.user?.id);
   const settled = useLive((s) => s.settled);
   const client = useQueryClient();
@@ -18,10 +19,10 @@ export function Leaderboard({ matchId }: { matchId: string }) {
   });
   useEffect(() => { void client.invalidateQueries({ queryKey: ['leaderboard', matchId] }); }, [settled, client, matchId]);
   return (
-    <Card title="Leaderboard" action={<span className="text-[13px] text-muted">Updates every over</span>}>
+    <Card title="Leaderboard" action={<span className="text-[13px] text-muted">{finished ? 'Final' : 'This match only'}</span>}>
       {q.isPending ? <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}</div>
         : q.isError && !q.data ? <Notice icon={Trophy} title="The leaderboard didn’t load" action={<Button tone="secondary" onClick={() => q.refetch()}>Try again</Button>}>{errorText(q.error)}</Notice>
-          : !q.data?.length ? <Notice icon={Trophy} title="No predictions yet">Predict the next over and you will be the first name here.</Notice> : (
+          : !q.data?.length ? <Notice icon={Trophy} title="No predictions yet">{finished ? 'Nobody predicted an over in this match.' : 'Every match starts a fresh table. Predict the next over to be the first name here.'}</Notice> : (
             <table className="w-full text-[15px]">
               <thead><tr className="text-[13px] text-muted">
                 <th scope="col" className="w-12 pb-2 text-left font-medium">Rank</th><th scope="col" className="pb-2 text-left font-medium">Fan</th>

@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Context } from '../context';
+import type { Tick } from '../modules/scoring/ballService';
 
-/** One timer per process. The database lease decides which process actually bowls. */
+const RETRY_MS = 1000;
+
+/**
+ * One chained timer per process: the next attempt is set only after the last has finished, so deliveries
+ * cannot overlap. The database decides who bowls (lease) and when (nextBallAt).
+ */
 export class Simulator {
   readonly owner = randomUUID();
   private timer: NodeJS.Timeout | null = null;
@@ -15,31 +21,32 @@ export class Simulator {
   start() {
     if (this.running) return;
     this.running = true;
-    this.schedule(Date.now());
-    this.ctx.logger.info({ matchId: this.matchId, intervalMs: this.ctx.env.BALL_INTERVAL_MS }, 'Simulator started');
+    this.schedule(0);
+    const { SIMULATOR_NORMAL_DELAY_MS: normalMs, SIMULATOR_WICKET_DELAY_MS: wicketMs } = this.ctx.env;
+    this.ctx.logger.info({ matchId: this.matchId, normalMs, wicketMs }, 'Simulator started');
   }
 
-  private schedule(at: number) {
+  private schedule(delay: number) {
     this.timer = setTimeout(() => {
-      this.inFlight = this.tick().finally(() => {
-        // Aim at fixed points in time, so database latency does not stretch the interval.
-        if (this.running) this.schedule(Math.max(Date.now(), at + this.ctx.env.BALL_INTERVAL_MS));
-      });
-    }, Math.max(0, at - Date.now()));
+      this.inFlight = this.attempt().then((next) => { if (this.running) this.schedule(next); });
+    }, delay);
   }
 
-  private async tick() {
-    let state: string;
+  /** Returns the milliseconds to wait before trying again. */
+  private async attempt(): Promise<number> {
+    let tick: Tick | null = null;
     try {
-      const r = await this.ctx.balls.bowl(this.matchId, { owner: this.owner });
-      state = typeof r === 'string' ? r : 'bowling';
+      tick = await this.ctx.balls.tick(this.matchId, this.owner);
     } catch (err) {
-      state = 'error';
       this.ctx.logger.error({ err }, 'Simulator tick failed, will retry');
     }
-    this.isOwner = state === 'bowling';
+    const due = tick?.state === 'bowled' || tick?.state === 'waiting';
+    this.isOwner = due;
+    const state = !tick ? 'error' : due ? 'bowling' : tick.state;
     if (state !== this.lastState) this.ctx.logger.info({ matchId: this.matchId, state }, 'Simulator state');
     this.lastState = state;
+    const { SIMULATOR_NORMAL_DELAY_MS: normal } = this.ctx.env;
+    return due ? Math.max(0, tick!.nextBallAt - Date.now()) : Math.min(RETRY_MS, normal);
   }
 
   async stop() {

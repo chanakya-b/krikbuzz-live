@@ -1,6 +1,6 @@
 import { DEMO_SQUADS, rebuildState, type MatchState } from '@krikbuzz/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { api, boot, bowl, bowlN, contiguous, freshDatabase, M, range, until, type Instance } from './helpers';
+import { api, boot, bowl, bowlN, connect, contiguous, freshDatabase, M, range, until, type Instance } from './helpers';
 
 let url: string;
 let i: Instance;
@@ -77,14 +77,50 @@ describe('simulator', () => {
     expect(contiguous(all.map((x) => x.seq))).toBe(true);
     const run = all.filter((x) => x.seq <= paused.lastSeq);
     const gaps = run.slice(1).map((x, k) => +x.timestamp - +run[k]!.timestamp);
-    // Two simulators at 100 ms would halve the average gap.
-    expect(gaps.reduce((s, g) => s + g, 0) / gaps.length).toBeGreaterThan(80);
+    // A second simulator, or an overlap, would show up as a gap shorter than the configured pause.
+    gaps.forEach((g, k) => expect(g).toBeGreaterThanOrEqual(run[k]!.isWicket ? 250 : 100));
   });
   it('takes over from a crashed process once its lease expires', async () => {
-    await i.ctx.prisma.match.update({ where: { id: 'demo' }, data: { simulatorOwner: 'crashed', simulatorLease: new Date(Date.now() + 700) } });
+    await i.ctx.prisma.match.update({ where: { id: 'demo' }, data: { simulatorOwner: 'crashed', simulatorLease: new Date(Date.now() + 700), nextBallAt: null } });
     const { lastSeq } = await match();
-    expect(await i.ctx.balls.bowl('demo', { owner: 'new' })).toBe('not_owner');
-    await until(async () => typeof (await i.ctx.balls.bowl('demo', { owner: 'new' })) !== 'string');
+    expect((await i.ctx.balls.tick('demo', 'new')).state).toBe('not_owner');
+    await until(async () => (await i.ctx.balls.tick('demo', 'new')).state === 'bowled');
     expect((await match()).lastSeq).toBe(lastSeq + 1);
+  });
+  it('waits the normal pause after a ball and the longer one after a wicket, even across a restart', async () => {
+    const env = { SIMULATOR_NORMAL_DELAY_MS: '150', SIMULATOR_WICKET_DELAY_MS: '600' };
+    const from = (await match()).lastSeq;
+    let a = await boot(url, env, { simulate: true });
+    const [w] = await bowl(a, 'wide', 'wicket').then((x) => x.slice(1)); // after a wide, so it cannot be a free hit
+    await until(async () => (await match()).lastSeq > w!.seq);
+    await a.stop();
+    const [last] = await bowl(i, 'wide', 'wicket').then((x) => x.slice(1)); // paused for i's 250 ms
+    a = await boot(url, env, { simulate: true });
+    await until(async () => (await match()).lastSeq >= last!.seq + 25, 20_000);
+    await a.stop();
+    const rows = await i.ctx.prisma.ball.findMany({ where: { seq: { gt: from } }, orderBy: { seq: 'asc' } });
+    const gap = (seq: number) => { const k = rows.findIndex((r) => r.seq === seq); return +rows[k + 1]!.timestamp - +rows[k]!.timestamp; };
+    expect(gap(w!.seq)).toBeGreaterThanOrEqual(600);
+    expect(gap(last!.seq)).toBeGreaterThanOrEqual(250);
+    for (const r of rows.filter((x) => x.seq > last!.seq).slice(0, -1)) {
+      const pause = r.isWicket ? 600 : 150;
+      expect(gap(r.seq)).toBeGreaterThanOrEqual(pause);
+      expect(gap(r.seq)).toBeLessThan(pause + 300);
+    }
+  }, 30_000);
+  it('never bowls early, however often it is asked', async () => {
+    const e = (await bowl(i, 'dot'))[0]!;
+    const ticks = await Promise.all(range(1, 10).map(() => i.ctx.balls.tick('demo', 'eager')));
+    expect(ticks.every((t) => t.state === 'waiting')).toBe(true);
+    expect(ticks[0]!.nextBallAt).toBe(Date.parse(e.ball.timestamp) + 100);
+  });
+  it('announces a ball at once: the pause delays only the next one', async () => {
+    const slow = await boot(url, { SIMULATOR_NORMAL_DELAY_MS: '3000', SIMULATOR_WICKET_DELAY_MS: '3000' });
+    const c = await connect(slow.port);
+    const [e] = await bowl(slow, 'dot');
+    await until(() => c.seqs.includes(e!.seq), 500);
+    expect(Date.now() - Date.parse(e!.ball.timestamp)).toBeLessThan(500);
+    c.close();
+    await slow.stop();
   });
 });

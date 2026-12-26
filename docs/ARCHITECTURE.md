@@ -25,10 +25,11 @@ Because the sequence is allocated under the row lock, commit order equals sequen
 
 ## Simulator
 
-- One timer per process, aimed at fixed points in time so database latency does not add up. Default interval 2.5 s, maximum 3 s, no breaks between overs, innings or matches.
-- The match row holds a 6-second lease. Only the lease holder bowls, so overlapping deployments cannot run two simulators. A clean shutdown releases the lease; after a crash the next process waits for it to expire.
+- The next ball is timed from the last one: 4 s, or 8 s after a wicket (`SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS`). The pause delays only the next ball; a stored ball is broadcast at once. The due time is saved on the match row, so innings changes, new matches, restarts and second instances all keep the same rhythm.
+- One chained timer per process: the next attempt is set only after the last has finished, so deliveries cannot overlap.
+- The match row holds a lease that runs until 4 s after the next ball is due. Only the lease holder bowls, so overlapping deployments cannot run two simulators. A clean shutdown releases the lease; after a crash the next process waits for it to expire.
 - State is stored with the match, and randomness is derived from the match seed and ball number, so a restart continues where play stopped.
-- When a match ends, the next ball starts a new *cycle* (play-through). `seq` never resets. An admin stop lasts until an admin start or a server restart.
+- When a match ends, the next ball starts a new match (see [Matches](#matches)). An admin stop lasts until an admin start or a server restart, and continues the same match.
 
 ## Replay without loss
 
@@ -36,10 +37,12 @@ Because the sequence is allocated under the row lock, commit order equals sequen
 
 1. Register the client; its live events go to a buffer.
 2. Send stored balls after `since`.
-3. Drain the buffer, skipping balls already sent. This step is synchronous, so nothing can slip in.
+3. Drain the buffer, skipping balls already sent but passing on their score, which may be newer than the one read in step 2. This step is synchronous, so nothing can slip in.
 4. Go live. If a ball ever arrives out of step, the client returns to step 2.
 
 Every connection tracks its last sequence. The browser also tracks its own, and reconnects from it.
+
+**Losing the network.** A dead network can leave a socket looking open, so the browser does not wait for a close event. It reacts to the system's offline signal at once, and otherwise pings every 5 s and gives up after 4 s of silence. The score stays on screen under "Connection lost — reconnecting", retries back off from 0.5 s to 8 s, and regaining the network or returning to the tab retries immediately. The Live badge returns only after the replay is complete.
 
 When Redis is absent, or its events are lost, each instance checks the database for balls it has not announced.
 
@@ -47,18 +50,30 @@ When Redis is absent, or its events are lost, each instance checks the database 
 
 Submitting takes a shared lock on the same match row, so a prediction is either committed before the over's first ball or rejected. Uniqueness is a database constraint on user, match, cycle, innings and over. Settlement only touches `pending` rows, so repeating it changes nothing. An over cut short is settled on its actual runs; overs never bowled become `void`.
 
+## Matches
+
+`demo` is a permanent address: whichever match is being played now. Each match played there also has its own identity, `demo-1`, `demo-2` and so on, stored in `MatchInstance` with its first and last ball, result and final state.
+
+- Balls, innings, over results, predictions, chat messages, commentary and summaries all carry the match number (`cycle`), and every read is filtered by it. A new match therefore starts with an empty chat and table, and nothing has to be deleted.
+- Sequence numbers belong to the `demo` stream and keep rising across matches. Each match owns its own unbroken range. Restarting at 1 would make `since` ambiguous for a fan who reconnects after a match change; this way they receive the end of one match and the start of the next.
+- A new match begins after a result, or when an admin chooses "New match", which records the current one as abandoned. Stopping, starting and restarting the server continue the same match.
+- The app sends chat messages and predictions to the exact match on screen (`demo-13`). If it has just ended they are refused with `MATCH_OVER`, never moved into the next match. A message in moderation while the match changes stays with the match it was written in.
+- Matches played before this record existed are rebuilt from their balls at startup.
+
 ## AI
 
 | Use | With a provider | Without one, or on failure |
 |---|---|---|
-| Commentary | Waiting balls are batched into one call. Lines that contradict the ball or contain unknown figures are replaced | Templates built from the ball record |
+| Commentary | One call per ball, side by side. Lines that contradict the ball or contain unknown figures are replaced | Templates built from the ball record |
 | Moderation | Rules first, then the model | Rules first, then a stricter set |
 | Ask the Match | The model receives a fact sheet, not database access. Answers with figures missing from the sheet are discarded | Recognised questions are answered directly from the same facts |
 | Innings summary | Overview and three highlights, with the same figure check | Built from the scorecard |
 
 The figure check catches invented numbers, not every possible false statement. Commentary that mentions a shot, field position or milestone is also replaced, because none of those are recorded.
 
-**Staying inside a free tier.** Gemini allows 15 requests a minute per model. The server keeps its own count, 14 a minute by default: background work may use at most half, so commentary cannot crowd out moderation and questions, or be starved by them. One commentary call covers about four balls and lines arrive roughly 6 seconds after the ball. A busy or rate-limited model is retried once on a second model. After a refusal, calls pause for as long as the provider asks. Commentary calls stop when nobody is connected, and after 400 a day (`AI_DAILY_LIMIT`), which is a little over an hour of watched play.
+**Commentary timing.** Each ball has its own entry and its own deadline, so a stuck call holds up nothing else. If AI has not answered within 4 s, the ball gets a template line marked Auto; if the AI line then arrives, it replaces the template in the database and on every screen. A template never replaces an AI line, and a ball is never sent to the model twice. Shutting down gives any remaining balls a template line.
+
+**Staying inside a free tier.** Gemini allows 15 requests a minute for each model. The server spreads calls over two models and counts 14 a minute for each. Background work may use at most 60% of that, so commentary cannot crowd out moderation and questions, or be starved by them. If a model fails, or has not answered in 2.5 s, the other is asked too and the first good answer wins. A model that refuses is rested for as long as it asks. Commentary calls stop when nobody is connected, and after 800 a day (`AI_DAILY_LIMIT`), which is about an hour of watched play.
 
 ## Web app
 
