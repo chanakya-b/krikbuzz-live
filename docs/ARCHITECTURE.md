@@ -26,6 +26,7 @@ Because the sequence is allocated under the row lock, commit order equals sequen
 ## Simulator
 
 - The next ball is timed from the last one: 4 s, or 8 s after a wicket (`SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS`). The pause delays only the next ball; a stored ball is broadcast at once. The due time is saved on the match row, so innings changes, new matches, restarts and second instances all keep the same rhythm.
+- Locks cannot linger. The database itself ends a transaction left idle for 4 s, and waits of over 3 s for the match row are abandoned and retried, so a dropped connection costs seconds of play, not minutes.
 - One chained timer per process: the next attempt is set only after the last has finished, so deliveries cannot overlap.
 - The match row holds a lease that runs until 4 s after the next ball is due. Only the lease holder bowls, so overlapping deployments cannot run two simulators. A clean shutdown releases the lease; after a crash the next process waits for it to expire.
 - State is stored with the match, and randomness is derived from the match seed and ball number, so a restart continues where play stopped.

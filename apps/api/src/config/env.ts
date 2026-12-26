@@ -7,7 +7,8 @@ const int = (min: number, max: number, fallback: number) =>
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: int(0, 65535, 4000),
-  DATABASE_URL: z.string().min(1),
+  // One long-running server needs no pooler, and Neon's shares connections in ways that can strand a transaction.
+  DATABASE_URL: z.string().min(1).transform((u) => u.replace(/-pooler(\.[^/@]*\.neon\.tech)/, '$1')),
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
   FRONTEND_URL: z.string().default('http://localhost:3000'),
   ADMIN_EMAIL: z.preprocess(blank, z.string().optional()),

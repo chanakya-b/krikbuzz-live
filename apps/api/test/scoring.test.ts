@@ -1,4 +1,5 @@
 import { DEMO_SQUADS, rebuildState, type MatchState } from '@krikbuzz/shared';
+import { lockMatch } from '../src/modules/scoring/ballService';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { api, boot, bowl, bowlN, connect, contiguous, freshDatabase, M, range, until, type Instance } from './helpers';
 
@@ -108,6 +109,24 @@ describe('simulator', () => {
       expect(gap(r.seq)).toBeLessThan(pause + 300);
     }
   }, 30_000);
+  it('recovers within seconds when an abandoned transaction still holds the match', async () => {
+    const a = await boot(url, {}, { simulate: true });
+    // What a dropped database connection leaves behind: a transaction that locked the match and never ends.
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => { locked = r; });
+    const orphan = i.ctx.prisma.$transaction(async (tx) => {
+      await lockMatch(tx, 'demo', 'UPDATE');
+      locked();
+      await new Promise((r) => setTimeout(r, 25_000));
+    }, { timeout: 30_000 }).catch(() => {});
+    await ready;
+    const { lastSeq } = await match();
+    const t = Date.now();
+    await until(async () => (await match()).lastSeq > lastSeq, 28_000);
+    expect(Date.now() - t).toBeLessThan(9000);
+    await a.stop();
+    await orphan;
+  }, 40_000);
   it('never bowls early, however often it is asked', async () => {
     const e = (await bowl(i, 'dot'))[0]!;
     const ticks = await Promise.all(range(1, 10).map(() => i.ctx.balls.tick('demo', 'eager')));

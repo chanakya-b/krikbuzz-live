@@ -25,7 +25,7 @@ test('a new match brings its own chat, table and balls, and the old one stays re
   await main.getByRole('button', { name: 'Predict 0-5 runs' }).click();
   await expect(main.getByText('You picked 0-5 for over 1')).toBeVisible();
   await admin({ action: 'ball', count: 10, outcome: 'wicket' });
-  await expect(main.getByText('+10', { exact: true })).toBeVisible();
+  await expect(main.getByText('+10', { exact: true }).first()).toBeVisible();
   await admin({ action: 'ball', outcome: '1' });
 
   await tab(page, 'Overview');

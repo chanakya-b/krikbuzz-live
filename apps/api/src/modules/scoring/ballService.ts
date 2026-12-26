@@ -14,9 +14,14 @@ export interface Tick { state: 'bowled' | 'waiting' | 'stopped' | 'not_owner'; n
 const asJson = (v: unknown) => v as Prisma.InputJsonValue;
 /** How long past the next ball's due time a silent simulator keeps its claim. */
 export const LEASE_GRACE_MS = 4000;
+/** Longer than any transaction may take, so it only ends calls that would never return. */
+const GIVE_UP_MS = 15_000;
 
 /** Every writer takes this lock first, so sequence order, commit order and prediction cut-offs agree. */
 export async function lockMatch(tx: Tx, id: string, mode: 'UPDATE' | 'SHARE'): Promise<Match> {
+  // If this server vanishes or gives up mid-transaction, the database ends the transaction itself. Otherwise the lock
+  // could outlive it, above all behind a connection pooler, and stop the match for minutes.
+  await tx.$executeRaw`SELECT set_config('idle_in_transaction_session_timeout', '4000', true), set_config('lock_timeout', '3000', true), set_config('statement_timeout', '5000', true)`;
   const locked = mode === 'UPDATE'
     ? await tx.$queryRaw<Match[]>`SELECT * FROM "Match" WHERE id = ${id} FOR UPDATE`
     : await tx.$queryRaw<Match[]>`SELECT * FROM "Match" WHERE id = ${id} FOR SHARE`;
@@ -30,7 +35,12 @@ export class BallService {
 
   /** Serialises persist-then-publish in this process, so events leave in sequence order. */
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.chain.then(fn, fn);
+    const guarded = () => {
+      let timer: NodeJS.Timeout;
+      const tooLong = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Gave up on a stuck database call')), GIVE_UP_MS); });
+      return Promise.race([fn(), tooLong]).finally(() => clearTimeout(timer));
+    };
+    const run = this.chain.then(guarded, guarded);
     this.chain = run.catch(() => {});
     return run;
   }
@@ -53,7 +63,7 @@ export class BallService {
 
   private record(matchId: string, opts: { owner?: string; outcome?: SimulateInput['outcome'] }): Promise<BallEvent | Tick> {
     return this.exclusive(async () => {
-      const out = await this.ctx.prisma.$transaction((tx) => this.persist(tx, matchId, opts), { maxWait: 5000, timeout: 10_000 });
+      const out = await this.ctx.prisma.$transaction((tx) => this.persist(tx, matchId, opts), { maxWait: 3000, timeout: 8000 });
       if (!('events' in out)) return out;
       // Only committed balls are ever announced.
       for (const e of out.events) this.ctx.bus.publish(e);

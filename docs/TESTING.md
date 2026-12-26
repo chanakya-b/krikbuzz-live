@@ -5,7 +5,7 @@ Results from 26 December 2026 on an Apple silicon Mac with a local PostgreSQL 17
 | Suite | Command | Result |
 |---|---|---|
 | Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
-| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 80 tests: 79 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
+| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 81 tests: 80 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
 | Browser journeys, layout, accessibility | `pnpm test:e2e` | 28 tests, all passed |
 | Types | `pnpm typecheck` | Clean |
 

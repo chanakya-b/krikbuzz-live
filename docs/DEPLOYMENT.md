@@ -15,7 +15,7 @@ Database first, then API, then web app.
 
 ## 1. Neon (PostgreSQL)
 
-Create a project, ideally in the same region as the API (`render.yaml` uses Singapore). Copy the **direct** connection string (without `-pooler`): one long-running server does not need a pooler. If the pooled one is used by mistake, `pnpm db:migrate` switches to the direct address for migrations, because a pooled connection can leave a lock behind that blocks later deploys.
+Create a project, ideally in the same region as the API (`render.yaml` uses Singapore). Copy the **direct** connection string (without `-pooler`): one long-running server does not need a pooler. If the pooled one is used by mistake, the server and the migrations switch to the direct address by themselves, because a pooled connection can leave a lock behind that blocks play or later deploys.
 
 ## 2. Render (API)
 
