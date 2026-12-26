@@ -79,7 +79,7 @@ Sound like television commentary, not a report: short, energetic, active. Usuall
 Match the energy to the event: excitement for a four, six or wicket; dry or tense for a dot ball.
 Mention the score only now and then, and do not name both players in every line. Vary the wording and sentence openings between balls.
 Reply with JSON only: {"lines":[{"seq":<seq>,"text":"<line>"}]}`;
-/** Normally each ball has its own call. Balls that had to wait for budget share one. */
+/** Calls are evenly spaced to stay inside the budget. Balls bowled between two calls share the next one. */
 const MAX_BATCH = 6;
 const MAX_IN_FLIGHT = 3;
 /** An AI line this late is no longer worth a call. */

@@ -18,7 +18,7 @@ A demo match is always being played. Start the app and it is live, with no setup
 
 ## Features
 
-- **Live feed.** A ball every 4 seconds, and 8 seconds after a wicket. Each is stored before it is broadcast and numbered without gaps.
+- **Live feed.** A ball every 2.5 seconds. Each is stored before it is broadcast and numbered without gaps.
 - **Reliable realtime.** Native WebSocket. If the network drops, the score stays on screen and the app reconnects by itself, then receives exactly the balls it missed, once, in order.
 - **One match after another.** Every match has its own chat, leaderboard, predictions and commentary. Finished matches stay readable at `/match/demo-12`.
 - **Correct scoring.** Wides, no-balls and free hits, byes, run-outs, strike rotation, maidens, bowling limits, targets and ties.
@@ -58,9 +58,9 @@ To use your own PostgreSQL, set `DATABASE_URL` in `.env` and skip `pnpm db:start
 | `AI_MODEL`, `AI_FALLBACK_MODEL` | Optional. Gemini defaults to `gemini-3.1-flash-lite`, then `gemini-flash-lite-latest` |
 | `AI_BASE_URL` | For OpenAI-compatible providers |
 | `AI_REQUESTS_PER_MINUTE` | Budget for each model, default 14. Gemini's free tier allows 15 |
-| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget, default at most one call a second and 800 a day |
+| `AI_MIN_INTERVAL_MS`, `AI_DAILY_LIMIT` | Commentary budget, default one call every 4 s and 800 a day |
 | `COMMENTARY_FALLBACK_MS` | How long a ball waits for its AI line before a template line stands in, default 4000 |
-| `SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS` | Pause before the next ball, default 4000, and 8000 after a wicket |
+| `SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS` | Pause before the next ball, and after a wicket. Default 2500, at most 2900 |
 
 Commentary marked **AI** came from the model; **Auto** came from templates. See [Architecture](docs/ARCHITECTURE.md#ai) for how output is checked.
 

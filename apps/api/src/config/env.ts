@@ -19,13 +19,14 @@ const schema = z.object({
   AI_FALLBACK_MODEL: z.preprocess(blank, z.string().optional()),
   AI_BASE_URL: z.preprocess(blank, z.url().optional()),
   AI_REQUESTS_PER_MINUTE: int(1, 100_000, 14),
-  AI_MIN_INTERVAL_MS: int(0, 600_000, 1000),
+  AI_MIN_INTERVAL_MS: int(0, 600_000, 4000),
   AI_DAILY_LIMIT: int(0, 1_000_000, 800),
   /** How long a ball may wait for an AI line before a template line stands in. */
   COMMENTARY_FALLBACK_MS: int(100, 60_000, 4000),
   REDIS_URL: z.preprocess(blank, z.string().optional()),
-  SIMULATOR_NORMAL_DELAY_MS: int(50, 60_000, 4000),
-  SIMULATOR_WICKET_DELAY_MS: int(50, 60_000, 8000),
+  // The brief requires at least one ball every 3 seconds, so neither pause can be set longer.
+  SIMULATOR_NORMAL_DELAY_MS: int(50, 2900, 2500),
+  SIMULATOR_WICKET_DELAY_MS: int(50, 2900, 2500),
   RETAIN_CYCLES: int(2, 1000, 100),
 });
 export type Env = z.infer<typeof schema>;

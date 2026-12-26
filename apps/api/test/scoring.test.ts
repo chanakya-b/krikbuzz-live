@@ -1,4 +1,5 @@
 import { DEMO_SQUADS, rebuildState, type MatchState } from '@krikbuzz/shared';
+import { loadEnv } from '../src/config/env';
 import { lockMatch } from '../src/modules/scoring/ballService';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { api, boot, bowl, bowlN, connect, contiguous, freshDatabase, M, range, until, type Instance } from './helpers';
@@ -127,6 +128,13 @@ describe('simulator', () => {
     await a.stop();
     await orphan;
   }, 40_000);
+  it('cannot be set slower than the ball every 3 seconds the brief requires', () => {
+    const base = { DATABASE_URL: 'x', JWT_SECRET: 'x'.repeat(32) };
+    const env = loadEnv(base);
+    expect([env.SIMULATOR_NORMAL_DELAY_MS, env.SIMULATOR_WICKET_DELAY_MS]).toEqual([2500, 2500]);
+    expect(() => loadEnv({ ...base, SIMULATOR_NORMAL_DELAY_MS: '4000' })).toThrow(/SIMULATOR_NORMAL_DELAY_MS/);
+    expect(() => loadEnv({ ...base, SIMULATOR_WICKET_DELAY_MS: '8000' })).toThrow(/SIMULATOR_WICKET_DELAY_MS/);
+  });
   it('never bowls early, however often it is asked', async () => {
     const e = (await bowl(i, 'dot'))[0]!;
     const ticks = await Promise.all(range(1, 10).map(() => i.ctx.balls.tick('demo', 'eager')));
@@ -134,7 +142,7 @@ describe('simulator', () => {
     expect(ticks[0]!.nextBallAt).toBe(Date.parse(e.ball.timestamp) + 100);
   });
   it('announces a ball at once: the pause delays only the next one', async () => {
-    const slow = await boot(url, { SIMULATOR_NORMAL_DELAY_MS: '3000', SIMULATOR_WICKET_DELAY_MS: '3000' });
+    const slow = await boot(url, { SIMULATOR_NORMAL_DELAY_MS: '2900', SIMULATOR_WICKET_DELAY_MS: '2900' });
     const c = await connect(slow.port);
     const [e] = await bowl(slow, 'dot');
     await until(() => c.seqs.includes(e!.seq), 500);

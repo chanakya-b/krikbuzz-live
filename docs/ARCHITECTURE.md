@@ -25,7 +25,7 @@ Because the sequence is allocated under the row lock, commit order equals sequen
 
 ## Simulator
 
-- The next ball is timed from the last one: 4 s, or 8 s after a wicket (`SIMULATOR_NORMAL_DELAY_MS`, `SIMULATOR_WICKET_DELAY_MS`). The pause delays only the next ball; a stored ball is broadcast at once. The due time is saved on the match row, so innings changes, new matches, restarts and second instances all keep the same rhythm.
+- The next ball is timed from the last one: 2.5 s by default (`SIMULATOR_NORMAL_DELAY_MS`, and `SIMULATOR_WICKET_DELAY_MS` after a wicket). The server refuses to start with either above 2.9 s, because the match must have a ball at least every 3 s. The pause delays only the next ball; a stored ball is broadcast at once. The due time is saved on the match row, so innings changes, new matches, restarts and second instances all keep the same rhythm.
 - Locks cannot linger. The database itself ends a transaction left idle for 4 s, and waits of over 3 s for the match row are abandoned and retried, so a dropped connection costs seconds of play, not minutes.
 - One chained timer per process: the next attempt is set only after the last has finished, so deliveries cannot overlap.
 - The match row holds a lease that runs until 4 s after the next ball is due. Only the lease holder bowls, so overlapping deployments cannot run two simulators. A clean shutdown releases the lease; after a crash the next process waits for it to expire.
@@ -65,7 +65,7 @@ Submitting takes a shared lock on the same match row, so a prediction is either 
 
 | Use | With a provider | Without one, or on failure |
 |---|---|---|
-| Commentary | One call per ball, side by side. Lines that contradict the ball or contain unknown figures are replaced | Templates built from the ball record |
+| Commentary | One call every 4 s for the balls bowled since the last, with calls allowed to overlap. Lines that contradict the ball or contain unknown figures are replaced | Templates built from the ball record |
 | Moderation | Rules first, then the model | Rules first, then a stricter set |
 | Ask the Match | The model receives a fact sheet, not database access. Answers with figures missing from the sheet are discarded | Recognised questions are answered directly from the same facts |
 | Innings summary | Overview and three highlights, with the same figure check | Built from the scorecard |

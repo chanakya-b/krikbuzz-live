@@ -5,7 +5,7 @@ Results from 26 December 2026 on an Apple silicon Mac with a local PostgreSQL 17
 | Suite | Command | Result |
 |---|---|---|
 | Scoring engine and prediction rules | `pnpm test:unit` | 22 passed |
-| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 81 tests: 80 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
+| API, WebSocket, matches, timing, predictions, chat, AI | `pnpm test:api` | 82 tests: 81 pass and the Redis one is skipped unless `TEST_REDIS_URL` is set |
 | Browser journeys, layout, accessibility | `pnpm test:e2e` | 28 tests, all passed |
 | Types | `pnpm typecheck` | Clean |
 
@@ -15,7 +15,7 @@ The Redis test passed locally against Redis 7.4.2 and runs on every GitHub Actio
 
 ## Delivery to 50 fans
 
-`pnpm loadtest`: 50 WebSocket clients for 25 seconds, server in its own process, a ball every 0.5 s (eight times the normal rate), one client cut off every second.
+`pnpm loadtest`: 50 WebSocket clients for 25 seconds, server in its own process, a ball every 0.5 s (five times the normal rate), one client cut off every second.
 
 | Measure | Result |
 |---|---|
@@ -29,9 +29,9 @@ Latency runs from generating the ball, before it is stored, to receipt. Server a
 
 ## Ball timing and startup
 
-**Ball timing.** Measured at the default settings: 37 ordinary intervals between 4.003 and 4.009 s, and 2 after wickets, both 8.006 s. Balls reached a local client within 20 ms of being bowled. The production build was killed with `kill -9` and resumed from the next ball.
+**Ball timing.** Measured at the default settings over 40 balls: every gap was between 2.502 and 2.507 s, wickets included (requirement: at most 3 s). Balls reached a local client within 20 ms of being bowled. The production build was killed with `kill -9` and resumed from the next ball.
 
-**Startup.** The old start command took 2.3 s and 1.9 s of processor time; the new one 0.64 s and 0.78 s. Free hosting has a small fraction of this processor, so the saving there is larger.
+**Startup.** The old start command took 2.3 s and 1.9 s of processor time; the new one 0.64 s and 0.78 s. Free hosting has a small fraction of this processor, so the saving there is larger. On Render, a restart on 26 December took 22.7 s from the last ball before it to the first ball after it, with no ball lost. A wake-up from sleep has not been timed, because visitors kept the server awake.
 
 ## Real AI provider
 
@@ -39,13 +39,13 @@ Checked on 25 December 2026 with a free-tier Gemini key.
 
 `pnpm --filter @krikbuzz/api ai:check` made 16 calls with no failures (median 1 s, before the current model order was chosen). Moderation judged all 5 samples correctly, including subtle abuse and a message telling it to approve itself. Ask the Match gave grounded answers, declined two questions the data cannot answer, and ignored an instruction to report a false score. The innings summary was correct.
 
-The running app was watched for 75 s on 26 December, while Google was slow (identical requests took between 2 and more than 15 s):
+The running app was watched for 100 s on 26 December, while Google was slow (identical requests took between 2 and more than 15 s):
 
 | Measure | Result |
 |---|---|
-| Every ball has a line | Within 4.0 s; half within 3.2 s |
-| Lines finally written by AI | 14 of 16; the rest used templates |
-| Questions answered by AI | 4 of 4 |
+| Every ball has a line | Always within 4.0 s |
+| Lines finally written by AI | 32 of 39; the rest used templates |
+| Questions answered by AI | 6 of 6 |
 
 These results depend on Google's load at the time. The newest model returned 503 in several earlier calls, which is why there is a fallback model.
 
@@ -67,7 +67,7 @@ Checked on 25 December 2026 from India, before the changes of 26 December.
 - **Auth:** forged, unsigned and expired tokens; fan and admin access; login limits.
 - **Predictions:** late, duplicate, ten simultaneous submissions, submissions racing the first ball, all scores, void overs, no double settlement, ties.
 - **Matches:** separate chat, leaderboard, predictions, balls and summaries; results kept; a message caught in moderation as the match changes; abandoned matches; restarts; no double settlement.
-- **Timing:** normal and wicket pauses, across a restart and with two servers; never early; broadcast at once.
+- **Timing:** a ball at least every 3 s, normal and wicket pauses, across a restart and with two servers; never early; broadcast at once.
 - **Commentary:** template at the deadline then replaced by AI, a stuck call not holding up others, no repeated calls.
 - **Browser:** network loss and automatic recovery with every ball listed once, a sleeping server, and the full change from one match to the next.
 - **Chat and AI:** rolling limit, 422 with nothing stored, disguised abuse, harmless cricket talk, slow, failing and dishonest model responses.
