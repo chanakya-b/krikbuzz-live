@@ -67,7 +67,7 @@ sequenceDiagram
   B->>D: ball with seq = lastSeq + 1, new state, over result, settled predictions
   D-->>B: commit
   B->>H: ball event
-  H->>F: the ball and the full score
+  H->>F: the ball and the score after it
   B-)A: queue commentary
   A--)H: one line, when ready
   H--)F: commentary for that seq
@@ -124,7 +124,7 @@ When Redis is absent, or its events are lost, each instance checks the database 
 
 **Hidden tabs.** After ten minutes in the background a tab disconnects, so a forgotten one does not keep a free server awake. Looking at it again reconnects from the last ball.
 
-**Message size.** A live ball carries the whole scorecard, about 6.8 KB, so a client never has to work out the score itself. The web app connects with `delta=1` and receives only what changed since the ball before, several times smaller. The server sends a change only to a client that must already hold the score it applies to; otherwise, and at the start of every match, it sends the whole one. WebSocket compression would do the same job, but Render's proxy removes it.
+**Message size.** A ball message holds the ball and the score after it, under 1 KB. A full scorecard would be about 6 KB: with one in every message, 50 fans on the live site saw typical delays of 178 ms instead of 95 ms, and an occasional straggler above a second. The web app needs the scorecard, so it connects with `delta=1` and receives only what changed since the ball before. The server sends a change only to a client that must already hold what it applies to; otherwise, and at the start of every match, it sends the whole one. (WebSocket compression would also help, but Render's proxy removes it.) Each message is encoded once and shared by every fan.
 
 ## Sign-in and roles
 
@@ -327,7 +327,7 @@ erDiagram
 |---|---|---|
 | Native `ws`, not Socket.IO | The contract asks for a plain WebSocket at `/ws`; replay needs our own sequence logic anyway | Reconnecting is our own code |
 | PostgreSQL row lock as the sequencer | Order, prediction cut-off and settlement all rest on one lock, with nothing else to keep in step | One writer per match. Ample for cricket, not for thousands of balls a second |
-| Full score inside each ball event | Clients cannot drift, and one message is enough | Larger messages, offset by sending our own app only the changes |
+| Our app gets scorecard changes with each ball, not a sum to work out | It cannot drift from the server, and messages stay small | The server and the app share a small diff format, tested over whole matches |
 | One process for API, hub and simulator | Free hosting allows one instance | A restart interrupts everyone for seconds. Replay makes that lossless |
 | Pure scoring engine shared by server and web | Rules can be tested over hundreds of matches in seconds | A build step for the shared package |
 | Exact answers in code, wording by the model | A figure can never be invented, and answers survive an AI outage | Every new kind of exact question needs code; others depend on the model |
@@ -336,7 +336,7 @@ erDiagram
 
 ## What breaks first at 100,000 fans
 
-**The single process sending the balls.** At 100,000 fans, each ball is 100,000 sends every 2.5 seconds: about 270 MB/s of full messages, and still tens of MB/s when only changes are sent. That is far beyond one Node process. The figures are calculated from measured message sizes; the largest test so far used 50 clients.
+**The single process sending the balls.** At 100,000 fans, each ball is 100,000 sends every 2.5 seconds: about 35 MB/s. That is far beyond one Node process. The figures are calculated from measured message sizes; the largest test so far used 50 clients.
 
 What fails next, in order:
 
@@ -348,7 +348,7 @@ What would change:
 
 | Problem | Change |
 |---|---|
-| Fan-out | Many hub instances behind a load balancer, fed by Redis Pub/Sub, which the code already supports. Send every client only the changes, as our own app already receives them |
+| Fan-out | Many hub instances behind a load balancer, fed by Redis Pub/Sub, which the code already supports. Messages are already small and encoded once |
 | Reconnect storm | Keep recent balls in memory or Redis, so replay rarely reaches the database. Spread reconnects out, as clients already do with random delays |
 | Snapshots and history | Serve finished balls and scorecards from a CDN: they never change |
 | Leaderboard | A Redis sorted set updated at settlement, pushed as a top 50 |

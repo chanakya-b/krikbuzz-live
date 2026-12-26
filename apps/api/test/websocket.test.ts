@@ -1,4 +1,4 @@
-import { applyDelta } from '@krikbuzz/shared';
+import { applyDelta, type MatchDto } from '@krikbuzz/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { boot, bowl, bowlN, connect, contiguous, freshDatabase, range, TestClient, until, type Instance } from './helpers';
 
@@ -12,24 +12,25 @@ afterAll(() => i?.stop());
 const lastSeq = async () => (await i.ctx.prisma.match.findUniqueOrThrow({ where: { id: 'demo' } })).lastSeq;
 
 describe('WebSocket delivery', () => {
-  it('sends delta clients only the changes, which always add up to the full score', async () => {
-    const [full, small] = [await connect(i.port), await connect(i.port, 'matchId=demo&delta=1')];
-    let score = small!.of('match').at(-1)!.match;
+  it('sends every client small messages, and delta clients changes that always add up to the full scorecard', async () => {
+    const [plain, small] = [await connect(i.port), await connect(i.port, 'matchId=demo&delta=1')];
+    const truth = new Map<number, MatchDto>();
+    i.ctx.bus.subscribe((e) => { if (e.type === 'ball') truth.set(e.seq, e.match!); });
+    let score = small.of('match').at(-1)!.match;
     // Long enough to cross an innings and a match.
     await bowlN(i, 14, 'wicket'); await bowlN(i, 30); await i.ctx.balls.reset('demo'); await bowlN(i, 10);
-    await until(() => full.balls.length === 54 && small.balls.length === 54);
+    await until(() => plain.balls.length === 54 && small.balls.length === 54);
     let changes = 0;
     for (const e of small.events) {
       if (e.type === 'match') score = e.match;
       if (e.type !== 'ball') continue;
-      if (e.delta) { changes++; expect(score.lastSeq).toBe(e.seq - 1); score = applyDelta(score, e.delta); } else if (e.match) score = e.match;
-      expect(score).toEqual(full.balls.find((x) => x.seq === e.seq)!.match);
+      if (e.delta) { changes++; expect(score.lastSeq).toBe(e.seq - 1); score = applyDelta(score, e.delta); } else score = e.match!;
+      expect(score).toEqual(truth.get(e.seq));
     }
     expect(changes).toBeGreaterThan(48);
-    expect(full.balls.every((e) => e.match && !e.delta)).toBe(true);
-    const size = (c: typeof full) => c.balls.reduce((n, e) => n + JSON.stringify(e).length, 0);
-    expect(size(full) / size(small)).toBeGreaterThan(4);
-    full.close(); small.close();
+    for (const e of plain.balls) { expect(e.score).toEqual(truth.get(e.seq)!.score); expect(e.match ?? e.delta).toBeUndefined(); }
+    expect(Math.max(...plain.balls.map((e) => JSON.stringify(e).length))).toBeLessThan(1000);
+    plain.close(); small.close();
   });
   it('closes bad subscriptions with a clear code', async () => {
     for (const [q, code] of [['', 4400], ['matchId=none', 4404], ['matchId=demo&since=x', 4400], ['matchId=demo&since=-1', 4400]] as const) {
@@ -43,7 +44,7 @@ describe('WebSocket delivery', () => {
     expect(c.balls).toHaveLength(0);
     const [e] = await bowl(i, '4');
     await until(() => c.balls.length === 1);
-    expect(c.balls[0]).toMatchObject({ type: 'ball', seq: e!.seq, ball: { batterRuns: 4, batter: expect.any(String) }, match: { score: expect.any(Object) } });
+    expect(c.balls[0]).toMatchObject({ type: 'ball', seq: e!.seq, ball: { batterRuns: 4, batter: expect.any(String) }, score: { runs: expect.any(Number), wickets: expect.any(Number), overs: expect.any(String) } });
   });
   it('replays exactly the balls after `since`, then continues live', async () => {
     const top = await lastSeq();

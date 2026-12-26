@@ -15,7 +15,7 @@ interface Client {
   alive: boolean;
   /** The page is in a background tab or behind a locked screen, so AI commentary would go unread. */
   away: boolean;
-  /** Wants only what changed in the score. A whole scorecard is about 7 KB a ball, and free hosting allows 5 GB a month. */
+  /** Keeps the whole scorecard, from the changes sent with each ball. Others get the score alone. */
   delta: boolean;
 }
 
@@ -161,8 +161,9 @@ export class WebSocketHub {
     if ((event.type === 'ball' || event.type === 'match') && event.match) this.latest.set(matchId, event.match);
     const room = this.rooms.get(matchId);
     if (!room) return;
-    const payload = JSON.stringify(event);
-    const short = [...room].some((c) => c.delta) ? this.shorten(event, before) : payload;
+    // Encoded once for everyone, not once for each fan.
+    const payloads = new Map<boolean, Buffer>();
+    const payload = (delta: boolean) => payloads.get(delta) ?? payloads.set(delta, this.encode(event, delta, before)).get(delta)!;
     for (const client of room) {
       if (client.replaying) {
         client.buffer.push(event);
@@ -181,27 +182,32 @@ export class WebSocketHub {
         }
         client.lastSeq = event.seq;
       }
-      this.send(client, client.delta ? short : payload);
+      this.send(client, payload(client.delta));
     }
   }
 
-  /** The same event with only the changes to the score, when the client is sure to hold the score they apply to. */
-  private shorten(event: ServerEvent, before: MatchDto | undefined): string {
-    if (event.type === 'ball' && event.match && before?.cycle === event.match.cycle && before.lastSeq === event.seq - 1) {
+  /** What a client is sent. A whole scorecard is several packets, so on a poor network it is the first thing to arrive late. */
+  private encode(event: ServerEvent, delta: boolean, before?: MatchDto): Buffer {
+    let out = event;
+    if (event.type === 'ball' && event.match) {
       const { match, ...rest } = event;
-      const delta = diff(before, match);
-      if (delta) return JSON.stringify({ ...rest, delta } satisfies ServerEvent);
+      if (!delta) out = { ...rest, score: match.score };
+      // Changes make sense only to a client that is sure to hold the score they apply to.
+      else if (before?.cycle === match.cycle && before.lastSeq === event.seq - 1) {
+        const changes = diff(before, match);
+        if (changes) out = { ...rest, delta: changes };
+      }
     }
-    return JSON.stringify(event);
+    return Buffer.from(JSON.stringify(out));
   }
 
-  private send(client: Client, event: ServerEvent | string) {
+  private send(client: Client, event: ServerEvent | Buffer) {
     if (client.ws.readyState !== client.ws.OPEN) return;
     if (!client.replaying && client.ws.bufferedAmount > MAX_BACKLOG_BYTES) {
       // Too slow to keep up. It can reconnect with `since` and lose nothing.
       return client.ws.terminate();
     }
-    client.ws.send(typeof event === 'string' ? event : JSON.stringify(event));
+    client.ws.send(Buffer.isBuffer(event) ? event : this.encode(event, client.delta), { binary: false });
   }
 
   /** Finds balls bowled by another instance whose events never reached this one. */

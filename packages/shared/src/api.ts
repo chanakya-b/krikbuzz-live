@@ -116,8 +116,8 @@ export interface ApiErrorBody { error: { code: string; message: string; fields?:
 
 export type ServerEvent =
   | { type: 'hello'; matchId: string; since: number; lastSeq: number }
-  /** Live balls carry the match after them: whole, or for `delta=1` clients, what changed since the ball before. */
-  | { type: 'ball'; seq: number; matchId: string; ball: BallDto; match?: MatchDto; delta?: Delta }
+  /** Live balls carry the score after them. `delta=1` clients get what changed in the match instead, or all of it. */
+  | { type: 'ball'; seq: number; matchId: string; ball: BallDto; score?: MatchDto['score']; match?: MatchDto; delta?: Delta }
   | { type: 'replay_complete'; lastSeq: number; count: number }
   | { type: 'match'; match: MatchDto }
   | { type: 'commentary'; matchId: string; ballSeq: number; commentary: CommentaryDto }

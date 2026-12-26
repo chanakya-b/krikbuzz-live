@@ -1,6 +1,6 @@
 # Deployment
 
-**Status: deployed 25 December 2026.**
+**Status: deployed 25 December 2026, last updated and checked 27 December 2026.**
 
 | Part | Address |
 |---|---|
@@ -29,6 +29,8 @@ Create a Blueprint from the repository; it reads `render.yaml`. Fill in:
 | `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | Optional |
 | `REDIS_URL` | Optional, Upstash TCP address (`rediss://...`) |
 
+`EVALUATOR_PASSWORD` is set in `render.yaml`, because it is public. Changing it there and redeploying changes both test logins; removing it leaves the accounts in place with their last password.
+
 `JWT_SECRET` and `ADMIN_PASSWORD` are generated; read the password in the Render dashboard. Migrations and seeding run on every start.
 
 ## 3. Vercel (web app)
@@ -43,8 +45,26 @@ Import the repository with root directory `apps/web`. Set `NEXT_PUBLIC_API_URL=h
 
 ## Free-tier limits
 
-Checked 25 December 2026.
+Checked on the providers' own pages on 27 December 2026. **None of the three free plans expires**, so the site can stay up until 31 January and beyond. It could still be suspended for the rest of a month if an allowance ran out:
 
-- Render's free service [sleeps after 15 minutes](https://render.com/docs/free) without incoming HTTP requests or WebSocket messages and takes about a minute to wake. The match pauses, then resumes. The app tells waiting visitors why.
-- [Neon's free plan](https://neon.com/pricing) includes 100 compute-hours a month, about 16 days of continuous play at the smallest size.
+| Limit | Allowance | How far it goes |
+|---|---|---|
+| [Render](https://render.com/docs/free) running time | 750 hours a month | A full month is 744 |
+| Render outgoing data | 5 GB a month | See "Messages to fans" below. All free services stop when it is spent |
+| [Neon](https://neon.com/docs/introduction/plans) computing | 100 CU-hours a month | 400 hours of play at the smallest size, about 16 days without a break |
+| Neon outgoing data | 5 GB a month | 0.2 GB was used in the first 11 hours of play, before reads were cut |
+| Neon storage | 1 GB | Old balls are pruned after 100 matches |
+
+All of these count only while the server is awake. Render [puts it to sleep](https://render.com/docs/free) after 15 minutes without a visitor and takes about a minute to wake; the page explains this and connects by itself. The match pauses during sleep.
+
+**What protects the allowance**
+
+- **Messages to fans.** The web app receives score changes instead of the whole scorecard, and a tab left in the background for ten minutes disconnects.
+- **Reads.** The server no longer reads the scorecard back after writing it, or while checking for missed balls.
+
+**What the owner should do**
+
+- Do not add an uptime pinger. Keeping the server awake all month would use up Neon's allowance in about 16 days.
+- Close match tabs when finished.
+- Look at usage in the Render and Neon dashboards about once a week in January. If either passes three quarters, a paid plan for that month removes the risk.
 - Open the site a couple of minutes before a demonstration.

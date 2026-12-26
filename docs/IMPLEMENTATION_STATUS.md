@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 25 December 2026. **Tested** means automated tests were run and passed. **Verified** means it was also observed working in the running app or production build.
+Updated 27 December 2026. **Tested** means automated tests were run and passed. **Verified** means it was also observed working in the running app or production build.
 
 | Requirement | Status |
 |---|---|
@@ -13,8 +13,10 @@ Updated 25 December 2026. **Tested** means automated tests were run and passed. 
 | M7 Responsive, accessible interface, both themes | Verified in Chrome |
 | G1 Redis fan-out | Tested |
 | G2 Innings summary with three highlights | Verified with Gemini and with fallbacks |
+| Smaller messages for the web app, hidden tabs disconnecting, stop as a pause | Tested |
 | Production builds (API and web) | Verified locally |
 | CI workflow | Verified: all steps passed on GitHub, including Redis and Chromium browser tests |
 | GitHub publication | Published |
 | Deployment to Vercel, Render and Neon | Verified: live score, replay, AI commentary and Ask the Match. Signup, login, predictions and chat confirmed on a phone |
+| Public evaluator logins | Tested. Both accounts exist in the live database |
 | Push notifications, PWA, voice | Not started (optional) |

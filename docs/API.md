@@ -58,7 +58,7 @@ The endpoints named in the assignment are marked **R**. Their paths, fields and 
 | Event | Meaning |
 |---|---|
 | `hello` | `since`, `lastSeq`. If `lastSeq` is below yours, the server's data was rebuilt: reload |
-| `ball` | `seq`, `ball`, and on live balls `match`, the full state after it (or `delta`, see below) |
+| `ball` | `seq`, `ball`, and on live balls `score`: team, runs, wickets, overs, run rate and target after it |
 | `replay_complete` | History sent; `count`, `lastSeq` |
 | `match` | Full match state |
 | `commentary` | `ballSeq`, `commentary: {text, source}` where source is `ai` or `fallback`. A second event for the same ball replaces its line |
@@ -68,10 +68,10 @@ The endpoints named in the assignment are marked **R**. Their paths, fields and 
 | `pong` | Reply to `{"type":"ping"}` |
 
 ```json
-{ "type": "ball", "seq": 106, "matchId": "demo", "ball": { "innings": 1, "overNumber": 5, "ballNumber": 3, "batter": "...", "bowler": "...", "batterRuns": 4, "totalRuns": 4, "isWicket": false } }
+{ "type": "ball", "seq": 106, "matchId": "demo", "ball": { "innings": 1, "overNumber": 5, "ballNumber": 3, "batter": "...", "bowler": "...", "batterRuns": 4, "totalRuns": 4, "isWicket": false }, "score": { "battingTeam": "...", "runs": 41, "wickets": 2, "overs": "4.3", "runRate": 9.11, "target": null, "requiredRunRate": null } }
 ```
 
-**Smaller messages.** Add `delta=1` to receive `delta` in place of `match` on most balls: only the changed fields, nested as in `match`, with array positions as keys. Merge it into the last `match` you hold. A `match` always replaces what you hold. Without `delta=1`, nothing changes.
+**Following the whole scorecard.** Connect with `delta=1` and live balls carry `delta` instead of `score`: the fields of `match` that changed, nested the same way, with array positions as keys. Merge it into the last `match` you hold. When changes cannot describe it, such as the first ball of a match, the ball carries the full `match`, which replaces yours.
 
 The client may send `{"type":"away"}` when its page is hidden and `{"type":"back"}` when it returns. This affects only whether AI commentary is written.
 
