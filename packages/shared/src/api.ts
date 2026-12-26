@@ -1,3 +1,4 @@
+import type { Delta } from './delta';
 import { z } from 'zod';
 import type { BallFacts, MatchState } from './engine';
 import { BUCKETS, type Bucket } from './predictions';
@@ -115,7 +116,8 @@ export interface ApiErrorBody { error: { code: string; message: string; fields?:
 
 export type ServerEvent =
   | { type: 'hello'; matchId: string; since: number; lastSeq: number }
-  | { type: 'ball'; seq: number; matchId: string; ball: BallDto; match?: MatchDto }
+  /** Live balls carry the match after them: whole, or for `delta=1` clients, what changed since the ball before. */
+  | { type: 'ball'; seq: number; matchId: string; ball: BallDto; match?: MatchDto; delta?: Delta }
   | { type: 'replay_complete'; lastSeq: number; count: number }
   | { type: 'match'; match: MatchDto }
   | { type: 'commentary'; matchId: string; ballSeq: number; commentary: CommentaryDto }

@@ -8,24 +8,26 @@ Errors always look like this, with `fields` present for validation errors:
 { "error": { "code": "PREDICTION_LOCKED", "message": "Over 5 has already begun, so predictions are locked." } }
 ```
 
+The endpoints named in the assignment are marked **R**. Their paths, fields and codes are exactly as specified. The others were added for the web app.
+
 | Method and path | Access | Success | Notable errors |
 |---|---|---|---|
-| `GET /health` | Public | `200 {"status":"ok"}` | |
-| `POST /auth/signup` | Public | `201 {token, user}` | 400, 409 `EMAIL_TAKEN` |
-| `POST /auth/login` | Public | `200 {token, user}` | 401, 429 after 10 a minute |
+| `GET /health` **R** | Public | `200 {"status":"ok"}` | |
+| `POST /auth/signup` **R** | Public | `201 {token, user}` | 400, 409 `EMAIL_TAKEN` |
+| `POST /auth/login` **R** | Public | `200 {token, user}` | 401, 429 after 10 a minute |
 | `GET /auth/me` | User | `200 {user}` | 401 |
-| `GET /matches` | Public | `200 {matches}` | |
+| `GET /matches` **R** | Public | `200 {matches}` | |
 | `GET /matches/:id` | Public | `200 {match}` | 404 |
 | `GET /matches/:id/history` | Public | `200 {matches}`, newest first | 404 |
-| `GET /matches/:id/balls?since=` | Public | `200 {balls}` | 400, 404 |
-| `POST /matches/:id/predictions` | User | `201 {prediction}` | 400, 409 `PREDICTION_LOCKED`, `DUPLICATE_PREDICTION`, `MATCH_OVER` |
+| `GET /matches/:id/balls?since=` **R** | Public | `200 {balls}` | 400, 404 |
+| `POST /matches/:id/predictions` **R** | User | `201 {prediction}` | 400, 409 `PREDICTION_LOCKED`, `DUPLICATE_PREDICTION`, `MATCH_OVER` |
 | `GET /matches/:id/predictions/me` | User | `200 {predictions}` | 401 |
-| `GET /matches/:id/leaderboard` | Public | `200 {leaderboard}` | 404 |
+| `GET /matches/:id/leaderboard` **R** | Public | `200 {leaderboard}` | 404 |
 | `GET /matches/:id/chat` | Public | `200 {messages}`, latest 50 | 404 |
-| `POST /matches/:id/chat` | User | `201 {message}` | 400, 409 `MATCH_OVER`, 422 `MESSAGE_REJECTED`, 429 |
-| `POST /matches/:id/ask` | Public | `200 {answer, source}` | 400, 429 after 20 a minute |
+| `POST /matches/:id/chat` **R** | User | `201 {message}` | 400, 409 `MATCH_OVER`, 422 `MESSAGE_REJECTED`, 429 |
+| `POST /matches/:id/ask` **R** | Public | `200 {answer, source}` | 400, 429 after 20 a minute |
 | `GET /matches/:id/summaries` | Public | `200 {summaries}`, latest 2 | 404 |
-| `POST /matches/:id/simulate` | Admin | `200 {action, simulator, seqs, match}` | 401, 403, 409 |
+| `POST /matches/:id/simulate` **R** | Admin | `200 {action, simulator, seqs, match}` | 401, 403, 409, 429 after 60 a minute |
 
 ## Details
 
@@ -43,20 +45,20 @@ Errors always look like this, with `fields` present for validation errors:
 
 | Field | Values |
 |---|---|
-| `action` | `ball` (default), `start`, `stop`, `reset` (new match) |
+| `action` | `ball` (default), `start`, `stop` (resumes by itself after 2 minutes), `reset` (new match) |
 | `count` | 1 to 36 balls, default 1 |
 | `outcome` | `dot`, `1`, `2`, `3`, `4`, `6`, `wicket`, `wide`, `no_ball`. Random if omitted |
 
 ## WebSocket
 
-`/ws?matchId=demo&since=105`
+`/ws?matchId=demo&since=105` (**R**)
 
 `since` is the last sequence you hold. Omit it for live events only; use `0` for everything stored.
 
 | Event | Meaning |
 |---|---|
 | `hello` | `since`, `lastSeq`. If `lastSeq` is below yours, the server's data was rebuilt: reload |
-| `ball` | `seq`, `ball`, and on live balls `match`, the full state after it |
+| `ball` | `seq`, `ball`, and on live balls `match`, the full state after it (or `delta`, see below) |
 | `replay_complete` | History sent; `count`, `lastSeq` |
 | `match` | Full match state |
 | `commentary` | `ballSeq`, `commentary: {text, source}` where source is `ai` or `fallback`. A second event for the same ball replaces its line |
@@ -68,6 +70,8 @@ Errors always look like this, with `fields` present for validation errors:
 ```json
 { "type": "ball", "seq": 106, "matchId": "demo", "ball": { "innings": 1, "overNumber": 5, "ballNumber": 3, "batter": "...", "bowler": "...", "batterRuns": 4, "totalRuns": 4, "isWicket": false } }
 ```
+
+**Smaller messages.** Add `delta=1` to receive `delta` in place of `match` on most balls: only the changed fields, nested as in `match`, with array positions as keys. Merge it into the last `match` you hold. A `match` always replaces what you hold. Without `delta=1`, nothing changes.
 
 The client may send `{"type":"away"}` when its page is hidden and `{"type":"back"}` when it returns. This affects only whether AI commentary is written.
 

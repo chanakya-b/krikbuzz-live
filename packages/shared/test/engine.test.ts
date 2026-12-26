@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyDelivery, bucketForRuns, createMatch, currentCard, DEMO_SQUADS as SQ, formatOvers, generateDelivery, nextPredictable,
+  applyDelivery, applyDelta, bucketForRuns, createMatch, currentCard, diff, DEMO_SQUADS as SQ, formatOvers, generateDelivery, nextPredictable,
   overStatus, randomForBall, rebuildState, requiredRunRate, runRate, scorePrediction,
   type ApplyResult, type BallFacts, type Delivery, type MatchState,
 } from '../src';
@@ -188,5 +188,25 @@ describe('predictions', () => {
     expect(nextPredictable(begun)).toEqual({ innings: 1, over: 2 });
     expect(nextPredictable(play(times(6, run(0))).state)).toEqual({ innings: 1, over: 2 });
     expect(nextPredictable(play(times(115, run(0))).state)).toEqual({ innings: 2, over: 1 });
+  });
+});
+
+describe('score changes', () => {
+  it('rebuild every state of a match exactly, and leave the original alone', () => {
+    let state = createMatch(1, SQ);
+    let rebuilt = structuredClone(state);
+    for (let seq = 1; !state.completed; seq++) {
+      const next = applyDelivery(state, generateDelivery(state, randomForBall(7, seq)), SQ).state;
+      const frozen = JSON.stringify(rebuilt);
+      const after = applyDelta(rebuilt, JSON.parse(JSON.stringify(diff(state, next))));
+      expect(JSON.stringify(rebuilt)).toBe(frozen);
+      expect(after).toEqual(next);
+      [state, rebuilt] = [next, after];
+    }
+  });
+  it('refuse to describe a removal', () => {
+    expect(diff({ a: [1, 2] }, { a: [1] })).toBeNull();
+    expect(diff({ a: 1 }, {})).toBeNull();
+    expect(diff({ a: null }, { a: { b: 1 } })).toEqual({ a: { b: 1 } });
   });
 });

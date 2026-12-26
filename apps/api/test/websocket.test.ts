@@ -1,4 +1,4 @@
-import { WebSocket } from 'ws';
+import { applyDelta } from '@krikbuzz/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { boot, bowl, bowlN, connect, contiguous, freshDatabase, range, TestClient, until, type Instance } from './helpers';
 
@@ -12,22 +12,24 @@ afterAll(() => i?.stop());
 const lastSeq = async () => (await i.ctx.prisma.match.findUniqueOrThrow({ where: { id: 'demo' } })).lastSeq;
 
 describe('WebSocket delivery', () => {
-  it('compresses for clients that can, and serves the same balls to those that cannot', async () => {
-    const [packed, plain] = await Promise.all([true, false].map((perMessageDeflate) => new Promise<{ ws: WebSocket; seqs: number[]; bytes: () => number }>((resolve) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${i.port}/ws?matchId=demo`, { perMessageDeflate });
-      const seqs: number[] = [];
-      ws.on('message', (d) => {
-        const e = JSON.parse(String(d));
-        if (e.type === 'ball') seqs.push(e.seq);
-        if (e.type === 'replay_complete') resolve({ ws, seqs, bytes: () => (ws as any)._socket.bytesRead });
-      });
-    })));
-    const from = [packed!.bytes(), plain!.bytes()];
-    const sent = await bowlN(i, 20);
-    await until(() => packed!.seqs.length === 20 && plain!.seqs.length === 20);
-    expect([packed!.seqs, plain!.seqs]).toEqual([sent.map((e) => e.seq), sent.map((e) => e.seq)]);
-    expect((plain!.bytes() - from[1]!) / (packed!.bytes() - from[0]!)).toBeGreaterThan(5);
-    packed!.ws.close(); plain!.ws.close();
+  it('sends delta clients only the changes, which always add up to the full score', async () => {
+    const [full, small] = [await connect(i.port), await connect(i.port, 'matchId=demo&delta=1')];
+    let score = small!.of('match').at(-1)!.match;
+    // Long enough to cross an innings and a match.
+    await bowlN(i, 14, 'wicket'); await bowlN(i, 30); await i.ctx.balls.reset('demo'); await bowlN(i, 10);
+    await until(() => full.balls.length === 54 && small.balls.length === 54);
+    let changes = 0;
+    for (const e of small.events) {
+      if (e.type === 'match') score = e.match;
+      if (e.type !== 'ball') continue;
+      if (e.delta) { changes++; expect(score.lastSeq).toBe(e.seq - 1); score = applyDelta(score, e.delta); } else if (e.match) score = e.match;
+      expect(score).toEqual(full.balls.find((x) => x.seq === e.seq)!.match);
+    }
+    expect(changes).toBeGreaterThan(48);
+    expect(full.balls.every((e) => e.match && !e.delta)).toBe(true);
+    const size = (c: typeof full) => c.balls.reduce((n, e) => n + JSON.stringify(e).length, 0);
+    expect(size(full) / size(small)).toBeGreaterThan(4);
+    full.close(); small.close();
   });
   it('closes bad subscriptions with a clear code', async () => {
     for (const [q, code] of [['', 4400], ['matchId=none', 4404], ['matchId=demo&since=x', 4400], ['matchId=demo&since=-1', 4400]] as const) {

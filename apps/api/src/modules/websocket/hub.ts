@@ -1,4 +1,4 @@
-import type { ServerEvent } from '@krikbuzz/shared';
+import { diff, type MatchDto, type ServerEvent } from '@krikbuzz/shared';
 import type { Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Context } from '../../context';
@@ -15,6 +15,8 @@ interface Client {
   alive: boolean;
   /** The page is in a background tab or behind a locked screen, so AI commentary would go unread. */
   away: boolean;
+  /** Wants only what changed in the score. A whole scorecard is about 7 KB a ball, and free hosting allows 5 GB a month. */
+  delta: boolean;
 }
 
 const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
@@ -23,12 +25,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class WebSocketHub {
   private rooms = new Map<string, Set<Client>>();
-  private wss = new WebSocketServer({
-    noServer: true, maxPayload: 1024,
-    // Each ball carries the whole scorecard, nearly the same as the one before it. Keeping the last 16 KB as context
-    // shrinks it about eleven times, which is what lets a free server's 5 GB a month last. Costs about 100 KB a fan.
-    perMessageDeflate: { threshold: 1024, serverMaxWindowBits: 14, clientNoContextTakeover: true, zlibDeflateOptions: { level: 1, memLevel: 6 } },
-  });
+  private wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  /** The last score announced for each match, which every live client has. */
+  private latest = new Map<string, MatchDto>();
   private timers: NodeJS.Timeout[] = [];
   private polling = false;
   private pollCount = 0;
@@ -73,7 +72,7 @@ export class WebSocketHub {
     if (rawSince !== null && !/^\d{1,9}$/.test(rawSince)) return ws.close(4400, 'since must be a non-negative integer');
 
     // Register before reading history: from here on, nothing can be missed.
-    const client: Client = { ws, matchId, lastSeq: 0, replaying: true, buffer: [], alive: true, away: params.get('away') === '1' };
+    const client: Client = { ws, matchId, lastSeq: 0, replaying: true, buffer: [], alive: true, away: params.get('away') === '1', delta: params.get('delta') === '1' };
     const room = this.rooms.get(matchId) ?? new Set();
     this.rooms.set(matchId, room.add(client));
     ws.on('close', () => {
@@ -157,9 +156,13 @@ export class WebSocketHub {
 
   private dispatch(event: ServerEvent) {
     const matchId = event.type === 'match' ? event.match.id : 'matchId' in event ? event.matchId : null;
-    const room = matchId && this.rooms.get(matchId);
+    if (!matchId) return;
+    const before = this.latest.get(matchId);
+    if ((event.type === 'ball' || event.type === 'match') && event.match) this.latest.set(matchId, event.match);
+    const room = this.rooms.get(matchId);
     if (!room) return;
     const payload = JSON.stringify(event);
+    const short = [...room].some((c) => c.delta) ? this.shorten(event, before) : payload;
     for (const client of room) {
       if (client.replaying) {
         client.buffer.push(event);
@@ -178,8 +181,18 @@ export class WebSocketHub {
         }
         client.lastSeq = event.seq;
       }
-      this.send(client, payload);
+      this.send(client, client.delta ? short : payload);
     }
+  }
+
+  /** The same event with only the changes to the score, when the client is sure to hold the score they apply to. */
+  private shorten(event: ServerEvent, before: MatchDto | undefined): string {
+    if (event.type === 'ball' && event.match && before?.cycle === event.match.cycle && before.lastSeq === event.seq - 1) {
+      const { match, ...rest } = event;
+      const delta = diff(before, match);
+      if (delta) return JSON.stringify({ ...rest, delta } satisfies ServerEvent);
+    }
+    return JSON.stringify(event);
   }
 
   private send(client: Client, event: ServerEvent | string) {

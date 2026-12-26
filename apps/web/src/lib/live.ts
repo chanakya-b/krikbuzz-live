@@ -1,4 +1,5 @@
 import type { BallDto, ChatDto, CommentaryDto, MatchDto, ServerEvent, SummaryDto } from '@krikbuzz/shared';
+import { applyDelta, type Delta } from '@krikbuzz/shared';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { api, errorText, isUnreachable, WS_URL } from './api';
@@ -87,7 +88,7 @@ class LiveConnection {
   private open() {
     clearTimeout(this.retry);
     this.drop();
-    const ws = new WebSocket(`${WS_URL}/ws?matchId=${encodeURIComponent(this.id)}&since=${this.lastSeq}${document.hidden ? '&away=1' : ''}`);
+    const ws = new WebSocket(`${WS_URL}/ws?matchId=${encodeURIComponent(this.id)}&since=${this.lastSeq}&delta=1${document.hidden ? '&away=1' : ''}`);
     this.ws = ws;
     this.expect(CONNECT_MS);
     ws.onmessage = (m) => {
@@ -164,7 +165,7 @@ class LiveConnection {
         if (e.lastSeq < this.lastSeq) { this.drop(); void this.load(); return; }
         if (e.lastSeq > this.lastSeq + 1) set({ status: 'recovering' });
         return;
-      case 'ball': return this.onBall(e.ball, e.match);
+      case 'ball': return this.onBall(e.ball, e.match, e.delta);
       case 'replay_complete':
         this.attempts = 0;
         set({ status: 'live', error: null });
@@ -190,12 +191,17 @@ class LiveConnection {
     void this.refresh();
   }
 
-  private onBall(ball: BallDto, match?: MatchDto) {
+  private onBall(ball: BallDto, match?: MatchDto, delta?: Delta) {
     this.announced = Math.max(this.announced, ball.seq);
     if (ball.seq <= this.lastSeq) return;
     if (ball.seq !== this.lastSeq + 1 && this.lastSeq > 0) return void this.recover();
     this.append([ball]);
-    if (match) this.onMatch(match);
+    if (match) return this.onMatch(match);
+    if (!delta) return;
+    const now = get().match;
+    if (now?.lastSeq === ball.seq - 1) this.onMatch(applyDelta(now, delta));
+    // Changes to a score we do not hold cannot be applied, so ask for the whole one.
+    else void api<{ match: MatchDto }>(`/matches/${this.id}`).then(({ match }) => this.onMatch(match), () => {});
   }
 
   private append(incoming: BallDto[]) {
