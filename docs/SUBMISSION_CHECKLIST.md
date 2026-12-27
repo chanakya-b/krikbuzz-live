@@ -13,7 +13,7 @@ Checked 27 December 2026. **PASS** was verified as described. **UNVERIFIED** was
 | README.md complete | PASS | Setup, settings, test logins, feature status, AI usage log. Installing and building from a clean clone worked |
 | `.env.example` complete | PASS | Every setting the server reads is listed and marked required or optional |
 | Test logins documented | PASS | One fan and one admin in the README. Both exist in the live database with the right roles |
-| Test logins work on the live site | UNVERIFIED | They pass in automated tests. Needs one sign-in by the owner on the live site |
+| Test logins work on the live site | PASS | The owner signed in with both on the live site, 27 December 2026. They also pass in automated tests |
 | Feature status reflects the code | PASS | Bonus features are listed as not built |
 | AI usage log | PASS | [README](../README.md#ai-usage-log): in the app, and in building it |
 | ARCHITECTURE.md with diagrams, data model, trade-offs | PASS | [ARCHITECTURE.md](../ARCHITECTURE.md) |

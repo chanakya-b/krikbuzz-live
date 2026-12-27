@@ -93,7 +93,6 @@ Checked on 25 December 2026 from India, before the changes of 26 December.
 
 - Other AI providers. The OpenAI-compatible format was tested only against a local stand-in.
 - The daily AI quota, and AI behaviour with many simultaneous fans on a free key.
-- Signing in with the public test logins on the deployed site. Both accounts exist there with the right roles, and the same logins pass in automated tests.
 - Admin controls on the deployed site (they pass in the browser suite).
 - Waking from sleep on Render.
 - iPhones, and Safari or Firefox.
