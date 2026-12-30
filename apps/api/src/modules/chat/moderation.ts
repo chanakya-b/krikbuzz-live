@@ -9,11 +9,17 @@ export interface Verdict {
 
 const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', $: 's', '!': 'i' };
 
+/** A one-letter word before the run, as in "a b.a.d", would be joined to it, so every later starting point is listed too. */
+const joinLetters = (run: string) => {
+  const word = run.replace(/[^a-z]/g, '');
+  return Array.from({ length: word.length - 2 }, (_, i) => word.slice(i)).join(' ');
+};
+
 /** Folds common evasions: accents, look-alike digits, stretched letters and s.p.a.c.e.d letters. */
 export function normalise(text: string): string {
   return text.normalize('NFKD').replace(/[\u0300-\u036f\u200b-\u200d\ufeff]/g, '').toLowerCase()
     .replace(/[013457@$!](?=[a-z])|(?<=[a-z])[013457@$!](?=[a-z])/g, (c) => LEET[c] ?? c)
-    .replace(/\b(?:[a-z][\s.*_-]+){2,}[a-z]\b/g, (m) => m.replace(/[^a-z]/g, ''))
+    .replace(/\b(?:[a-z][\s.*_-]+){2,}[a-z]\b/g, joinLetters)
     .replace(/([a-z])\1{2,}/g, '$1$1');
 }
 

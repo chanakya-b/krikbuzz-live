@@ -63,13 +63,13 @@ describe('moderation', () => {
   });
   it('blocks plain and disguised abuse without needing the model', async () => {
     const before = stub.calls.length;
-    for (const t of ['fuck off', 'F.U.C.K you', 'you b1tch', 'I will kill you', 'kill yourself', 'shiiiiit player', 'madarchod', 'go die']) {
+    for (const t of ['fuck off', 'F.U.C.K you', 'you are a b.i.t.c.h', 'u r a b i t c h', 'you b1tch', 'I will kill you', 'kill yourself', 'shiiiiit player', 'madarchod', 'go die']) {
       expect((await moderate(t, i.ctx.ai)).allowed, t).toBe(false);
     }
     expect(stub.calls.length).toBe(before);
   });
   it('allows ordinary cricket talk under the strict rules', async () => {
-    for (const t of ['What a killer shot!', 'Dead ball?', 'We will beat them', 'That was a rubbish delivery', 'Bowl him a bouncer', '6 off 12 needed, 145/3', 'Shot of the day', 'Bumrah would hit the stumps', 'nice assist from the class act', 'Scunthorpe fan here']) {
+    for (const t of ['What a killer shot!', 'Dead ball?', 'We will beat them', 'That was a rubbish delivery', 'Bowl him a bouncer', '6 off 12 needed, 145/3', 'Shot of the day', 'Bumrah would hit the stumps', 'nice assist from the class act', 'Scunthorpe fan here', 'Come on M U M B A I', 'What a c.a.t.c.h', 'a s.i.x and a f.o.u.r', 'I a m so happy']) {
       expect((await moderate(t, null)).allowed, t).toBe(true);
     }
   });
